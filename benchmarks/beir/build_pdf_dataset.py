@@ -38,9 +38,10 @@ CORPUS = {
 
 PAGE_COUNT_SCRIPT = """
 import { readFile } from 'node:fs/promises';
+import { text } from 'node:stream/consumers';
 import { PDFParse } from 'pdf-parse';
 const counts = {};
-for (const path of process.argv.slice(1)) {
+for (const path of JSON.parse(await text(process.stdin))) {
 	const parser = new PDFParse({ data: await readFile(path) });
 	counts[path] = (await parser.getInfo()).total;
 	await parser.destroy();
@@ -54,9 +55,14 @@ def page_id(document: str, page: int) -> str:
 
 
 def count_pages(files: list[Path]) -> dict[Path, int]:
-    """Page counts from pdf-parse, the parser the app's PDF ingestion uses."""
+    """Page counts from pdf-parse, the parser the app's PDF ingestion uses.
+
+    Paths go through stdin because a few hundred absolute paths overflow the Windows
+    32,767-character command line.
+    """
     result = subprocess.run(
-        ["node", "--input-type=module", "-e", PAGE_COUNT_SCRIPT, *map(str, files)],
+        ["node", "--input-type=module", "-e", PAGE_COUNT_SCRIPT],
+        input=json.dumps(list(map(str, files))),
         cwd=REPOSITORY_ROOT, capture_output=True, text=True, check=True,
     )
     counts = json.loads(result.stdout)

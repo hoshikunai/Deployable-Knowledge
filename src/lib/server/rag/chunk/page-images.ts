@@ -59,6 +59,7 @@ export type PdfPage = {
 		transform: number[];
 	}): { promise: Promise<void> };
 	cleanup(): boolean;
+	rotate: number;
 	objs: PdfObjects;
 	commonObjs: PdfObjects;
 };
@@ -176,7 +177,7 @@ async function renderPage(
 export async function extractPageImages(
 	document: PdfDocument,
 	pageNumber: number,
-	{ renderImageMasks }: { renderImageMasks: boolean }
+	{ hasNativeText }: { hasNativeText: boolean }
 ): Promise<PageImage[]> {
 	const page = await document.getPage(pageNumber);
 
@@ -184,8 +185,15 @@ export async function extractPageImages(
 		const { fnArray, argsArray } = await page.getOperatorList();
 
 		// Mixed-raster scans draw their text as 1-bit image masks, often one per glyph, over a
-		// blank background image; only the rendered page shows that text in place
-		if (renderImageMasks && fnArray.some((operator) => PAINT_IMAGE_MASK_OPERATORS.has(operator))) {
+		// blank background image, and a rotated page stores its scan unrotated; only the
+		// rendered page shows that text in place and upright
+		const rotated = page.rotate % 360 !== 0;
+		const needsRender = fnArray.some(
+			(operator) =>
+				PAINT_IMAGE_MASK_OPERATORS.has(operator) ||
+				(rotated && (operator === PAINT_IMAGE_XOBJECT || operator === PAINT_INLINE_IMAGE_XOBJECT))
+		);
+		if (!hasNativeText && needsRender) {
 			const rendered = await renderPage(document, page, pageNumber);
 			if (rendered) return [rendered];
 		}

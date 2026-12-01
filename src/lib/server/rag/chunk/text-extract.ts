@@ -125,7 +125,7 @@ async function ocrEmbeddedImages(
 
 	try {
 		for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-			const images = await getPageImages(document, pageNumber, !pagesWithText.has(pageNumber));
+			const images = await getPageImages(document, pageNumber, pagesWithText.has(pageNumber));
 			const minConfidence = pagesWithText.has(pageNumber)
 				? MIN_OCR_CONFIDENCE
 				: MIN_OCR_ONLY_CONFIDENCE;
@@ -204,11 +204,11 @@ async function ocrEmbeddedImages(
 async function getPageImages(
 	document: PdfDocument,
 	pageNumber: number,
-	renderImageMasks: boolean
+	hasNativeText: boolean
 ): Promise<PageImage[]> {
 	try {
 		return await withTimeout(
-			extractPageImages(document, pageNumber, { renderImageMasks }),
+			extractPageImages(document, pageNumber, { hasNativeText }),
 			PAGE_IMAGE_TIMEOUT_MS,
 			`Image extraction timed out after ${PAGE_IMAGE_TIMEOUT_MS / 1000}s.`
 		);
