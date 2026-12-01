@@ -6,6 +6,10 @@ export const MAX_OCR_PIXELS = 50_000_000;
 
 const PAINT_IMAGE_XOBJECT = 85;
 const PAINT_INLINE_IMAGE_XOBJECT = 86;
+const PAINT_IMAGE_MASK_OPERATORS = new Set([83, 84, 89, 90]);
+
+const OCR_RENDER_DPI = 300;
+const PDF_POINTS_PER_INCH = 72;
 
 const GRAYSCALE_1BPP = 1;
 const RGB_24BPP = 2;
@@ -133,14 +137,58 @@ function resolveImage(page: PdfPage, name: string): Promise<RawImage | null> {
 	});
 }
 
+async function renderPage(
+	document: PdfDocument,
+	page: PdfPage,
+	pageNumber: number
+): Promise<PageImage | null> {
+	const viewport = page.getViewport({ scale: 1 });
+	const scale = OCR_RENDER_DPI / PDF_POINTS_PER_INCH;
+	const width = Math.round(viewport.width * scale);
+	const height = Math.round(viewport.height * scale);
+	if (width * height > MAX_OCR_PIXELS) {
+		ocrLog.warn('Skipped a page too large to render for OCR', { page: pageNumber, width, height });
+		return null;
+	}
+
+	const canvas = document.canvasFactory.create(width, height);
+	try {
+		await page.render({
+			canvas: canvas.canvas,
+			canvasContext: canvas.context,
+			viewport,
+			transform: [scale, 0, 0, scale, 0, 0]
+		}).promise;
+		const { data } = canvas.context.getImageData(0, 0, width, height);
+		const png = await sharp(Buffer.from(data.buffer, data.byteOffset, data.byteLength), {
+			raw: { width, height, channels: 4 }
+		})
+			.flatten({ background: '#ffffff' })
+			.greyscale()
+			.png()
+			.toBuffer();
+		return { name: `page_p${pageNumber}`, width, height, data: png };
+	} finally {
+		document.canvasFactory.destroy(canvas);
+	}
+}
+
 export async function extractPageImages(
 	document: PdfDocument,
-	pageNumber: number
+	pageNumber: number,
+	{ renderImageMasks }: { renderImageMasks: boolean }
 ): Promise<PageImage[]> {
 	const page = await document.getPage(pageNumber);
 
 	try {
 		const { fnArray, argsArray } = await page.getOperatorList();
+
+		// Mixed-raster scans draw their text as 1-bit image masks, often one per glyph, over a
+		// blank background image; only the rendered page shows that text in place
+		if (renderImageMasks && fnArray.some((operator) => PAINT_IMAGE_MASK_OPERATORS.has(operator))) {
+			const rendered = await renderPage(document, page, pageNumber);
+			if (rendered) return [rendered];
+		}
 
 		const images: PageImage[] = [];
 		const seen = new Set<string>();

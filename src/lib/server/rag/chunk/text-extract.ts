@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { setImmediate as yieldEventLoop } from 'node:timers/promises';
-import { PDFParse, type TableArray } from 'pdf-parse';
+import type { PDFParse, TableArray } from 'pdf-parse';
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
 import { createLogger } from '#lib/server/logging';
 import { TimeoutError, withTimeout } from '#lib/server/utils/with-timeout';
@@ -53,6 +53,7 @@ function documentOf(parser: PDFParse): PdfDocument {
 
 async function replaceParser(session: PdfSession): Promise<void> {
 	const stalled = session.parser;
+	const { PDFParse } = await import('pdf-parse');
 	session.parser = new PDFParse({ data: session.data });
 	await withTimeout(
 		stalled.destroy(),
@@ -124,7 +125,7 @@ async function ocrEmbeddedImages(
 
 	try {
 		for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
-			const images = await getPageImages(document, pageNumber);
+			const images = await getPageImages(document, pageNumber, !pagesWithText.has(pageNumber));
 			const minConfidence = pagesWithText.has(pageNumber)
 				? MIN_OCR_CONFIDENCE
 				: MIN_OCR_ONLY_CONFIDENCE;
@@ -200,10 +201,14 @@ async function ocrEmbeddedImages(
 	return textByPage;
 }
 
-async function getPageImages(document: PdfDocument, pageNumber: number): Promise<PageImage[]> {
+async function getPageImages(
+	document: PdfDocument,
+	pageNumber: number,
+	renderImageMasks: boolean
+): Promise<PageImage[]> {
 	try {
 		return await withTimeout(
-			extractPageImages(document, pageNumber),
+			extractPageImages(document, pageNumber, { renderImageMasks }),
 			PAGE_IMAGE_TIMEOUT_MS,
 			`Image extraction timed out after ${PAGE_IMAGE_TIMEOUT_MS / 1000}s.`
 		);
@@ -273,6 +278,9 @@ export async function extractText(
 	options: PdfExtractOptions = { recognizeTables: false }
 ): Promise<ExtractionResult> {
 	const data = await readFile(file.path);
+	// pdf-parse loads a native canvas addon that crashes Node on Windows when a worker thread
+	// exits, and the SvelteKit build imports every route in a worker to analyse it
+	const { PDFParse } = await import('pdf-parse');
 	const pdf: PdfSession = {
 		data,
 		parser: new PDFParse({ data, maxImageSize: lowMemoryPdfPrepare ? MAX_OCR_PIXELS : -1 })
