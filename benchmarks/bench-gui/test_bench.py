@@ -215,6 +215,9 @@ class JobTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             jobs.Settings.from_dict({"embeddingDevice": "cpu",
                                      "embeddingModel": "bge-small-en-v1.5"})
+        eg2 = jobs.Settings.from_dict({"embeddingDevice": "vulkan", "vulkanDevice": 1,
+                                       "embeddingModel": "embeddinggemma-2"})
+        self.assertEqual(eg2.embeddingDevice, "vulkan")
         for index in (-2, 8):
             with self.assertRaises(ValueError):
                 jobs.Settings.from_dict({"vulkanDevice": index})
@@ -265,7 +268,11 @@ class JobTests(unittest.TestCase):
 
     def test_embedding_models_have_their_own_copies_and_limits(self) -> None:
         tags = {model: corpora.variant_id(None, model) for model in corpora.EMBEDDING_MODELS}
-        self.assertEqual(tags, {"nomic-embed-text-v1.5": "001", "bge-small-en-v1.5": "bge-small"})
+        self.assertEqual(tags, {"nomic-embed-text-v1.5": "001", "embeddinggemma-2": "eg2",
+                                "bge-small-en-v1.5": "bge-small"})
+        self.assertEqual(corpora.runtime_id("scifact", None, "embeddinggemma-2", device="vulkan"),
+                         "runtime-scifact-eg2-vulkan")
+        jobs.Settings(embeddingModel="embeddinggemma-2", chunkMaxTokens=2045)
         jobs.Settings(embeddingModel="bge-small-en-v1.5", chunkMaxTokens=512)
         with self.assertRaises(ValueError):
             jobs.Settings.from_dict({"embeddingModel": "bge-small-en-v1.5", "chunkMaxTokens": 1024})

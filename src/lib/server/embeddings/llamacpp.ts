@@ -25,10 +25,36 @@ type Runtime = {
 	llama: Llama;
 	model: LlamaModel;
 	context: LlamaEmbeddingContext;
+	maxTokens: number;
 };
 
-function catalogModel(fileName: string): LocalEmbeddingModel {
-	const model = findLocalEmbeddingModel(fileName);
+type LlamaCppEmbeddingModel = Pick<LocalEmbeddingModel, 'repo' | 'fileName' | 'prefixes'> & {
+	contextSize?: number;
+};
+
+export interface BenchmarkLlamaCppEmbeddingModel extends LlamaCppEmbeddingModel {
+	id: string;
+}
+
+// GGUF models the BEIR harness selects with RAG_EMBEDDING_MODEL; the app never offers them.
+export const BENCHMARK_LLAMACPP_EMBEDDING_MODELS: readonly BenchmarkLlamaCppEmbeddingModel[] = [
+	{
+		id: 'embeddinggemma-2',
+		repo: 'ggml-org/embeddinggemma-2-GGUF',
+		fileName: 'embeddinggemma-2-Q8_0.gguf',
+		// The GGUF declares the base model's 262,144-token window, which no machine can allocate.
+		contextSize: 2048,
+		prefixes: {
+			search_document: 'title: none | text: ',
+			search_query: 'task: search result | query: '
+		}
+	}
+];
+
+function catalogModel(fileName: string): LlamaCppEmbeddingModel {
+	const model =
+		findLocalEmbeddingModel(fileName) ??
+		BENCHMARK_LLAMACPP_EMBEDDING_MODELS.find((candidate) => candidate.fileName === fileName);
 	if (!model) throw new Error(`Unknown local embedding model: ${fileName}`);
 	return model;
 }
@@ -57,10 +83,8 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 		device: EmbeddingDevice
 	): Promise<Float32Array[]> {
 		return this.serialize(async () => {
-			const { model, context } = await this.load(fileName, device);
+			const { model, context, maxTokens } = await this.load(fileName, device);
 			const prefix = catalogModel(fileName).prefixes[task];
-			// The context adds a start and end token and rejects input that fills it.
-			const maxTokens = model.trainContextSize - 3;
 			const vectors: Float32Array[] = [];
 			try {
 				for (const text of texts) {
@@ -82,9 +106,9 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 		fileName: string,
 		device: EmbeddingDevice
 	): Promise<TokenCounter> {
-		const { model } = await this.serialize(() => this.load(fileName, device));
+		const { model, maxTokens } = await this.serialize(() => this.load(fileName, device));
 		return {
-			maxTokens: model.trainContextSize - 3,
+			maxTokens,
 			count: (text) => model.tokenize(text).length
 		};
 	}
@@ -157,12 +181,14 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 				modelPath: join(MODELS_DIR, fileName),
 				gpuLayers: device === 'gpu' ? 'max' : 'auto'
 			});
+			const contextSize = catalogModel(fileName).contextSize ?? model.trainContextSize;
 			const context = await model.createEmbeddingContext({
-				contextSize: model.trainContextSize,
-				batchSize: model.trainContextSize,
+				contextSize,
+				batchSize: contextSize,
 				threads: INFERENCE_THREADS
 			});
-			return { fileName, device, llama, model, context };
+			// The context adds a start and end token and rejects input that fills it.
+			return { fileName, device, llama, model, context, maxTokens: contextSize - 3 };
 		} catch (error) {
 			await llama.dispose();
 			throw error;

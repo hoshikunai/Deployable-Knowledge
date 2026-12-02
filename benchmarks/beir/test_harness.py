@@ -525,6 +525,31 @@ class EmbeddingDeviceTests(unittest.TestCase):
         self.assertIsNone(unpinned["vulkanDevice"])
         self.assertEqual(cpu["gpus"], [])
 
+    def test_device_is_stored_beside_the_app_default_model(self) -> None:
+        client = DeployableKnowledgeClient("http://127.0.0.1:4179")
+        status = {"settings": {"provider": "llamacpp", "model": "embeddinggemma-2-Q8_0.gguf",
+                               "device": "gpu"}}
+        with patch.object(client, "request_json", return_value=status) as request_json:
+            client.set_embedding_device("gpu")
+        request_json.assert_called_once_with(
+            "PATCH", "/embedding",
+            {"provider": "llamacpp", "model": "nomic-embed-text-v1.5.Q8_0.gguf", "device": "gpu"})
+
+    def test_server_model_check_maps_llamacpp_models_to_their_gguf(self) -> None:
+        client = FakeClient()
+        for corpus_model, served in (("nomic-embed-text-v1.5", "nomic-embed-text-v1.5.Q8_0.gguf"),
+                                     ("embeddinggemma-2", "embeddinggemma-2-Q8_0.gguf"),
+                                     ("bge-small-en-v1.5", "bge-small-en-v1.5")):
+            response = {"pipeline": {"reranker": "none"}, "embeddingModel": served}
+            with patch.object(client, "search", return_value=response):
+                harness_run.verify_server_pipeline(client, {"reranker": "none"}, "probe",
+                                                   embedding_model=corpus_model)
+        response = {"pipeline": {"reranker": "none"}, "embeddingModel": "nomic-embed-text-v1.5.Q8_0.gguf"}
+        with (patch.object(client, "search", return_value=response),
+              self.assertRaisesRegex(RuntimeError, "embedding model does not match")):
+            harness_run.verify_server_pipeline(client, {"reranker": "none"}, "probe",
+                                               embedding_model="embeddinggemma-2")
+
 
 class RunnerExecutionTests(unittest.TestCase):
     def arguments(self, *, resume: bool, run_name: str) -> Namespace:

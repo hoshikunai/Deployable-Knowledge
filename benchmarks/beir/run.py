@@ -19,7 +19,7 @@ from typing import Any, Collection
 from beir.datasets.data_loader import GenericDataLoader
 from beir.retrieval.evaluation import EvaluateRetrieval
 
-from app_client import APP_DEFAULT_EMBEDDING_FILE, APP_DEFAULT_EMBEDDING_MODEL, DeployableKnowledgeClient
+from app_client import LLAMACPP_EMBEDDING_FILES, DeployableKnowledgeClient
 from build_pdf_dataset import count_pages
 from dataset_catalog import (
     DOCUMENT_PARSING_MODES,
@@ -94,8 +94,7 @@ def verify_server_pipeline(
             f"(served={served!r}, requested={requested!r}). {rebuild}"
         )
     served_model = response.get("embeddingModel")
-    if embedding_model == APP_DEFAULT_EMBEDDING_MODEL:
-        embedding_model = APP_DEFAULT_EMBEDDING_FILE
+    embedding_model = LLAMACPP_EMBEDDING_FILES.get(embedding_model, embedding_model)
     if embedding_model is not None and served_model != embedding_model:
         raise RuntimeError(
             "Server embedding model does not match the corpus copy "

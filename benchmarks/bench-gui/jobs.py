@@ -129,8 +129,9 @@ class Settings:
         if self.embeddingDevice not in corpora.EMBEDDING_DEVICES:
             raise ValueError(f"embeddingDevice must be one of {list(corpora.EMBEDDING_DEVICES)}")
         if (self.embeddingDevice != corpora.DEFAULT_EMBEDDING_DEVICE
-                and self.embeddingModel != corpora.DEFAULT_EMBEDDING_MODEL):
-            raise ValueError(f"The embedding device applies to llama.cpp ({corpora.DEFAULT_EMBEDDING_MODEL}); "
+                and self.embeddingModel not in corpora.LLAMACPP_EMBEDDING_FILES):
+            raise ValueError(f"The embedding device applies to the llama.cpp models "
+                             f"({', '.join(corpora.LLAMACPP_EMBEDDING_FILES)}); "
                              f"{self.embeddingModel} always embeds on the CPU")
         if not -1 <= self.vulkanDevice <= 7:
             raise ValueError("vulkanDevice must be -1 (every device) or a device index from 0 to 7")

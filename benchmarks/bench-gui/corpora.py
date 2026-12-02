@@ -4,7 +4,7 @@ Each variant is a separate app database under .cache/beir/. The default variant
 (runtime-<dataset>-001) uses the app's defaults: 1,200-character chunks embedded with
 nomic-embed-text v1.5, PDFs parsed without table recognition. Other variants are built by a
 prepare job and named from what differs, e.g. runtime-<dataset>-t256o32,
-runtime-<dataset>-bge-small, runtime-<dataset>-vulkan, runtime-pdf-eval-docling, or several
+runtime-<dataset>-bge-small, runtime-<dataset>-eg2-vulkan, runtime-pdf-eval-docling, or several
 of these.
 The saved BEIR-to-app document mapping lives beside each database so deleting a run
 can never remove it.
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import paths
+from app_client import LLAMACPP_EMBEDDING_FILES
 from dataset_catalog import (DATASETS, DOCUMENT_PARSING_MODES, EMBEDDING_DEVICE_SETTINGS,
                              QUERY_SPLITS, is_pdf_dataset)
 from run_prepared_benchmarks import PREPARED_MAPPINGS
@@ -30,11 +31,14 @@ from run_suite import is_directory_link, validate_existing_runtime_schema
 
 DEFAULT_VARIANT = "001"
 
-# nomic is the app's llama.cpp GGUF default (its token limit is the GGUF context minus 3);
-# other IDs mirror BENCHMARK_EMBEDDING_MODELS in src/lib/server/embeddings/transformers.ts.
+# nomic is the app's llama.cpp GGUF default. The llama.cpp models (LLAMACPP_EMBEDDING_FILES) read
+# their embedding context minus 3 tokens; bge-small mirrors BENCHMARK_EMBEDDING_MODELS in
+# src/lib/server/embeddings/transformers.ts and always embeds on the CPU.
 EMBEDDING_MODELS: dict[str, dict[str, Any]] = {
     "nomic-embed-text-v1.5": {"label": "nomic-embed-text v1.5 (768-d)", "tag": None,
                               "maxTokens": 2045},
+    "embeddinggemma-2": {"label": "EmbeddingGemma 2 270M (768-d)", "tag": "eg2",
+                         "maxTokens": 2045},
     "bge-small-en-v1.5": {"label": "bge-small-en v1.5 (384-d)", "tag": "bge-small",
                           "maxTokens": 512},
 }

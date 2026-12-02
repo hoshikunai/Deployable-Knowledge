@@ -7,7 +7,12 @@ import {
 import type { EmbeddingSettings } from '#lib/types';
 import { getEmbeddingSettings, setEmbeddingSettings } from '#lib/server/database/app-state';
 import type { EmbeddingProvider } from '#lib/server/embeddings/provider';
-import { benchmarkEmbeddingProvider, findEmbeddingProvider } from '#lib/server/embeddings/registry';
+import { BENCHMARK_LLAMACPP_EMBEDDING_MODELS } from '#lib/server/embeddings/llamacpp';
+import {
+	benchmarkEmbeddingProvider,
+	findEmbeddingProvider,
+	localEmbeddingProvider
+} from '#lib/server/embeddings/registry';
 import { BENCHMARK_EMBEDDING_MODELS } from '#lib/server/embeddings/transformers';
 
 const EMBEDDING_BATCH_SIZE = 16;
@@ -34,9 +39,22 @@ export function getCurrentEmbeddingSettings(): Promise<EmbeddingSettings> {
 	return cachedSettings;
 }
 
-function benchmarkEmbedding(model: string): ActiveEmbedding {
+async function benchmarkEmbedding(model: string): Promise<ActiveEmbedding> {
+	const gguf = BENCHMARK_LLAMACPP_EMBEDDING_MODELS.find((candidate) => candidate.id === model);
+	if (gguf) {
+		// The copy's app_state keeps the app's model and supplies only the device.
+		const { device } = await getCurrentEmbeddingSettings();
+		return {
+			provider: localEmbeddingProvider,
+			settings: { provider: LOCAL_MODEL_PROVIDER_ID, model: gguf.fileName, device },
+			key: `${LOCAL_MODEL_PROVIDER_ID}/${gguf.fileName}`
+		};
+	}
+
 	if (!BENCHMARK_EMBEDDING_MODELS.some((candidate) => candidate.id === model)) {
-		const known = BENCHMARK_EMBEDDING_MODELS.map((candidate) => candidate.id).join(', ');
+		const known = [...BENCHMARK_LLAMACPP_EMBEDDING_MODELS, ...BENCHMARK_EMBEDDING_MODELS]
+			.map((candidate) => candidate.id)
+			.join(', ');
 		throw new Error(`RAG_EMBEDDING_MODEL "${model}" is not registered (known: ${known}).`);
 	}
 

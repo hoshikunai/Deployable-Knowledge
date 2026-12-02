@@ -10,6 +10,13 @@ from urllib import error, parse, request
 
 APP_DEFAULT_EMBEDDING_MODEL = "nomic-embed-text-v1.5"
 APP_DEFAULT_EMBEDDING_FILE = "nomic-embed-text-v1.5.Q8_0.gguf"
+APP_EMBEDDING_PROVIDER = "llamacpp"
+# Models llama.cpp embeds with, by harness ID; the server reports the GGUF file name. The others
+# mirror BENCHMARK_LLAMACPP_EMBEDDING_MODELS in src/lib/server/embeddings/llamacpp.ts.
+LLAMACPP_EMBEDDING_FILES = {
+    APP_DEFAULT_EMBEDDING_MODEL: APP_DEFAULT_EMBEDDING_FILE,
+    "embeddinggemma-2": "embeddinggemma-2-Q8_0.gguf",
+}
 
 
 class DeployableKnowledgeClient:
@@ -113,11 +120,15 @@ class DeployableKnowledgeClient:
         return self.request_json("GET", "/embedding")
 
     def set_embedding_device(self, device: str) -> dict[str, Any]:
-        """Keep the active embedding provider and model, and switch the device it runs on."""
-        settings = self.embedding_status()["settings"]
+        """Store the device in app_state beside the app's default model.
+
+        A benchmark model comes from RAG_EMBEDDING_MODEL, so app_state keeps the default model and
+        only its device applies to the benchmark model.
+        """
         status = self.request_json(
             "PATCH", "/embedding",
-            {"provider": settings["provider"], "model": settings["model"], "device": device},
+            {"provider": APP_EMBEDDING_PROVIDER, "model": APP_DEFAULT_EMBEDDING_FILE,
+             "device": device},
         )
         if status["settings"]["device"] != device:
             raise RuntimeError(f"Embedding device did not switch to {device}: {status['settings']}")
