@@ -841,22 +841,14 @@ def ingest_corpus(
     ):
         title = document.get("title", "").strip() or beir_document_id
         content = corpus_content(document)
-        word_count = len(content.split())
-
-        if word_count < 5:
+        if not content.split():
             if beir_document_id in judged_document_ids:
                 raise RuntimeError(
                     "A judged BEIR document cannot be indexed because it "
-                    f"contains only {word_count} word(s): {beir_document_id}"
+                    f"has no title or text: {beir_document_id}"
                 )
-            skipped_documents[beir_document_id] = {
-                "reason": "fewer-than-five-words",
-                "wordCount": word_count,
-            }
-            print(
-                f"Skipped unjudged BEIR document {beir_document_id}: "
-                f"only {word_count} word(s)"
-            )
+            skipped_documents[beir_document_id] = {"reason": "no-text"}
+            print(f"Skipped unjudged BEIR document {beir_document_id}: no title or text")
             continue
 
         ingestion = client.ingest_document(title=title, text=content)

@@ -321,10 +321,11 @@ export function splitSentenceWindows(
 function chunkSentenceWindows(
 	page: ExtractedChunk,
 	content: string,
-	budget: ChunkBudget
+	budget: ChunkBudget,
+	minWords: number
 ): ParsedChunk[] {
 	return splitSentenceWindows(content, budget)
-		.filter(({ text }) => countWords(text) >= MIN_WORDS)
+		.filter(({ text }) => countWords(text) >= minWords)
 		.map(({ text }, chunkIndex) => ({
 			chunkId: buildChunkId(page, chunkIndex, text),
 			chunkType: page.chunkType,
@@ -370,13 +371,14 @@ export type ChunkPagesOptions = {
 function chunkPage(
 	page: ExtractedChunk,
 	budget: ChunkBudget,
-	options: ChunkPagesOptions
+	options: ChunkPagesOptions,
+	minWords: number
 ): ParsedChunk[] {
 	const content = preparePageContent(page);
 	if (!content) return [];
 
 	if (page.chunkType === 'IMAGE' && options.splitLongImages && !budget.fitsText(content)) {
-		return chunkSentenceWindows(page, content, budget);
+		return chunkSentenceWindows(page, content, budget, minWords);
 	}
 
 	if (page.chunkType === 'IMAGE') {
@@ -408,7 +410,7 @@ function chunkPage(
 		});
 	}
 
-	return chunkSentenceWindows(page, content, budget);
+	return chunkSentenceWindows(page, content, budget, minWords);
 }
 
 export function chunkPages(
@@ -416,5 +418,10 @@ export function chunkPages(
 	budget: ChunkBudget = DEFAULT_CHUNK_BUDGET,
 	options: ChunkPagesOptions = {}
 ): ParsedChunk[] {
-	return pages.flatMap((page) => chunkPage(page, budget, options));
+	const chunks = pages.flatMap((page) => chunkPage(page, budget, options, MIN_WORDS));
+	if (chunks.length > 0) return chunks;
+
+	// Short fragments are dropped as noise inside longer documents, but a document whose
+	// whole text is that short (a title, a brief note) is kept rather than rejected.
+	return pages.flatMap((page) => chunkPage(page, budget, options, 1));
 }

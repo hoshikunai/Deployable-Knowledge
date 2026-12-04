@@ -1,8 +1,6 @@
 // File to assemble chunks in order matching the documents they came from
 
-import { buildChunkId, countWords, type ExtractedChunk, type ParsedChunk } from './parse-shared';
-
-const MIN_TEXT_CHUNK_WORDS = 5;
+import { buildChunkId, type ExtractedChunk, type ParsedChunk } from './parse-shared';
 
 export function assembleChunks(pages: ExtractedChunk[], chunks: ParsedChunk[]): ParsedChunk[] {
 	const chunksByPage = new Map<number, ParsedChunk[]>();
@@ -23,10 +21,8 @@ export function assembleChunks(pages: ExtractedChunk[], chunks: ParsedChunk[]): 
 
 		for (const chunk of chunksByPage.get(pageIndex) ?? []) {
 			const content = chunk.content.trim();
-			const wordCount = countWords(content);
-			const tooShort = chunk.chunkType === 'TEXT' && wordCount < MIN_TEXT_CHUNK_WORDS;
 
-			if (!content || seenContent.has(content) || tooShort) continue;
+			if (!content || seenContent.has(content)) continue;
 
 			seenContent.add(content);
 			// Rebuild ids after filtering so chunkIndex and chunkId match final page order

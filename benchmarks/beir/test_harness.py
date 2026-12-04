@@ -1131,5 +1131,36 @@ class DuplicateDocumentTests(unittest.TestCase):
             )
 
 
+class ShortDocumentTests(unittest.TestCase):
+    def ingest(self, corpus: dict[str, dict[str, str]], judged: set[str]):
+        client = FakeClient()
+        with tempfile.TemporaryDirectory() as directory, \
+                patch("builtins.print"):
+            result = harness_run.ingest_corpus(
+                client, corpus, judged, set(), Path(directory) / "mapping.json"
+            )
+        return client, result
+
+    def test_judged_title_only_document_is_ingested(self) -> None:
+        client, (beir_to_application, _, _, skipped) = self.ingest(
+            {"short": {"title": "SARS and masks", "text": ""}}, {"short"}
+        )
+        self.assertEqual(client.ingest_calls, [("SARS and masks", "SARS and masks")])
+        self.assertIn("short", beir_to_application)
+        self.assertEqual(skipped, {})
+
+    def test_unjudged_empty_document_is_skipped(self) -> None:
+        client, (beir_to_application, _, _, skipped) = self.ingest(
+            {"empty": {"title": "", "text": "  "}}, set()
+        )
+        self.assertEqual(client.ingest_calls, [])
+        self.assertNotIn("empty", beir_to_application)
+        self.assertEqual(skipped, {"empty": {"reason": "no-text"}})
+
+    def test_judged_empty_document_stops_the_prepare(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "no title or text: empty"):
+            self.ingest({"empty": {"title": "", "text": ""}}, {"empty"})
+
+
 if __name__ == "__main__":
     unittest.main()
