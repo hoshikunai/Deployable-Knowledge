@@ -10,3 +10,5 @@ datasets/financebench*/
 datasets/.financebench-source/
 datasets/mmlongbench-*/
 datasets/.mmlongbench-source/
+datasets/trec-covid*
+datasets/webis-touche2020*

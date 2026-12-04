@@ -84,6 +84,20 @@ DATASETS = (
         test_queries="648",
     ),
     DatasetInfo(
+        name="trec-covid",
+        description="COVID-19 literature retrieval (lexical-favoured: BM25 is a strong baseline)",
+        splits=("test",),
+        corpus_size="171K",
+        test_queries="50",
+    ),
+    DatasetInfo(
+        name="webis-touche2020",
+        description="Argument retrieval, Touché-2020 (lexical-favoured: BM25 beats dense models)",
+        splits=("test",),
+        corpus_size="382K",
+        test_queries="49",
+    ),
+    DatasetInfo(
         # Built locally by build_pdf_dataset.py from the app's PDF eval set; not downloadable.
         name="pdf-eval",
         description="Air Force publications as PDFs, scored by page (X queries target tables)",
