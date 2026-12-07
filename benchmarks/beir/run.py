@@ -371,7 +371,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--chunk-overfetch-factor", type=int, default=2)
     parser.add_argument("--public-protocol", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
-    parser.add_argument("--pdf-prepare-runtime", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--prepare-runtime", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--required-document-depth", type=int, default=10)
     parser.add_argument("--initial-http-top-k", type=int, default=20)
     parser.add_argument("--maximum-http-top-k", type=int, default=160)
@@ -824,6 +824,7 @@ def ingest_corpus(
     missing_corpus_document_ids: set[str],
     mapping_path: Path,
     embedding_device: str = "auto",
+    prepare_runtime: Path | None = None,
 ) -> tuple[
     dict[str, str],
     dict[str, str],
@@ -834,8 +835,12 @@ def ingest_corpus(
     application_to_beir: dict[str, str] = {}
     application_to_beir_aliases: dict[str, list[str]] = {}
     skipped_documents: dict[str, dict[str, Any]] = {}
+    committed = stored_documents(prepare_runtime) if prepare_runtime else {}
+    recovered_count = 0
 
     print(f"Ingesting {len(corpus)} BEIR documents...")
+    if committed:
+        print(f"Recovering {len(committed)} documents committed by an earlier session")
     for index, (beir_document_id, document) in enumerate(
         corpus.items(), start=1
     ):
@@ -851,16 +856,32 @@ def ingest_corpus(
             print(f"Skipped unjudged BEIR document {beir_document_id}: no title or text")
             continue
 
-        ingestion = client.ingest_document(title=title, text=content)
+        # The app stores pasted text as documents/<first 16 hex of its SHA-256>.md, so a
+        # committed document is found without sending it again. Text that cannot round-trip
+        # through UTF-8 hashes differently here and is simply sent; the app then reuses it.
+        digest = hashlib.sha256(content.encode("utf-8", "surrogatepass")).hexdigest()
+        application_document_id = committed.get(f"documents/{digest[:16]}.md")
+        if application_document_id is None:
+            application_document_id = client.ingest_document(title=title, text=content)["documentId"]
+        else:
+            recovered_count += 1
         register_document_mapping(
             beir_document_id=beir_document_id,
-            application_document_id=ingestion["documentId"],
+            application_document_id=application_document_id,
             beir_to_application=beir_to_application,
             application_to_beir=application_to_beir,
             application_to_beir_aliases=application_to_beir_aliases,
         )
         if index % 100 == 0 or index == len(corpus):
             print(f"Ingested {index}/{len(corpus)} documents")
+
+    if prepare_runtime:
+        print(f"Recovered {recovered_count} committed documents")
+        unmapped = set(stored_documents(prepare_runtime).values()) - set(application_to_beir)
+        if unmapped:
+            raise RuntimeError(
+                f"Unfinished copy contains {len(unmapped)} document(s) outside the current corpus"
+            )
 
     atomic_write_json(
         mapping_path,
@@ -888,12 +909,17 @@ def device_mapping_fields(embedding_device: str) -> dict[str, str]:
     return {} if embedding_device == "auto" else {"embeddingDevice": embedding_device}
 
 
-def committed_pdfs(runtime: Path, dataset_path: Path, documents: list[dict[str, Any]]) -> dict[str, str]:
-    """Recover PDF checkpoints from the same transaction that commits a document and its chunks."""
+def stored_documents(runtime: Path) -> dict[str, str]:
+    """Committed documents by managed path; a document row commits together with its chunks."""
     with closing(sqlite3.connect((runtime / "app.db").resolve().as_uri() + "?mode=ro", uri=True)) as db:
         # The app stores OS-native relative paths: documents\<digest>.pdf on Windows.
-        stored = {path.replace("\\", "/"): document_id
-                  for path, document_id in db.execute("SELECT source_path, id FROM documents")}
+        return {path.replace("\\", "/"): document_id
+                for path, document_id in db.execute("SELECT source_path, id FROM documents")}
+
+
+def committed_pdfs(runtime: Path, dataset_path: Path, documents: list[dict[str, Any]]) -> dict[str, str]:
+    """Recover PDF checkpoints from the same transaction that commits a document and its chunks."""
+    stored = stored_documents(runtime)
     if not stored:
         return {}
 
@@ -1238,9 +1264,9 @@ def main() -> None:
     ).load(split=arguments.split)
     pdf_manifest = load_pdf_manifest(dataset_path)
     pdf_dataset = pdf_manifest is not None
-    prepare_runtime = getattr(arguments, "pdf_prepare_runtime", None)
-    if prepare_runtime and not (pdf_dataset and arguments.prepare_only):
-        raise ValueError("--pdf-prepare-runtime requires a PDF prepare job")
+    prepare_runtime = getattr(arguments, "prepare_runtime", None)
+    if prepare_runtime and not arguments.prepare_only:
+        raise ValueError("--prepare-runtime requires a prepare job")
     ranking_unit_name = split_ranking_unit(pdf_manifest, arguments.split)
     page_units = ranking_unit_name == "page"
     document_parsing = getattr(arguments, "document_parsing", "standard")
@@ -1510,6 +1536,7 @@ def main() -> None:
             missing_corpus_document_ids,
             mapping_path,
             embedding_device,
+            prepare_runtime,
         )
 
     if client is None:

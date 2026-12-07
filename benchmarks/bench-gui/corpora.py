@@ -228,8 +228,7 @@ def variant_status(dataset: str, chunking: Chunking,
         return status
     if marker.get("state") == "preparing":
         status["state"] = "preparing"
-        status["reason"] = ("Prepare job running or interrupted; prepare again to continue"
-                            if is_pdf(dataset) else "Prepare job running or interrupted; prepare again to rebuild")
+        status["reason"] = "Prepare job running or interrupted; prepare again to continue"
         return status
     mapping = mapping_path(dataset, chunking, embedding_model, parsing, device=device)
     if not mapping.is_file():
@@ -283,7 +282,7 @@ def start_preparing(dataset: str, chunking: Chunking,
                     embedding_model: str = DEFAULT_EMBEDDING_MODEL,
                     parsing: str = DEFAULT_DOCUMENT_PARSING, *,
                     device: str = DEFAULT_EMBEDDING_DEVICE) -> Path:
-    """Reuse committed PDFs when continuing an unfinished copy of the same variant."""
+    """Reuse committed documents when continuing an unfinished copy of the same variant."""
     if not dataset_files_present(dataset):
         raise ValueError(f"{dataset} dataset files are not downloaded")
     if parsing != DEFAULT_DOCUMENT_PARSING and not is_pdf(dataset):
@@ -301,11 +300,9 @@ def start_preparing(dataset: str, chunking: Chunking,
         if marker.get("state") != "preparing":
             variant = describe_variant(chunking, embedding_model, parsing, device=device)
             raise ValueError(f"{dataset} ({variant}) is already prepared")
-        if is_pdf(dataset):
-            if copy_variant(marker) != (dataset, chunking, embedding_model, parsing, device):
-                raise ValueError(f"Unfinished PDF copy {runtime} has different settings")
-            return runtime
-        shutil.rmtree(runtime)
+        if copy_variant(marker) != (dataset, chunking, embedding_model, parsing, device):
+            raise ValueError(f"Unfinished copy {runtime} has different settings")
+        return runtime
     write_marker(runtime, {"dataset": dataset, "chunking": chunking,
                            "embeddingModel": embedding_model, "documentParsing": parsing,
                            "embeddingDevice": device, "state": "preparing"})

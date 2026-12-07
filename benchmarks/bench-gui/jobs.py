@@ -588,7 +588,7 @@ def execute(spec: JobSpec, log: Log = print_flushed) -> str:
 
 
 def execute_prepare(spec: JobSpec, log: Log) -> str:
-    """Prepare the corpus, continuing committed PDFs in a matching unfinished runtime."""
+    """Prepare the corpus, continuing committed documents in a matching unfinished runtime."""
     import shutil
 
     import run_suite
@@ -607,15 +607,12 @@ def execute_prepare(spec: JobSpec, log: Log) -> str:
     log(f"{spec.dataset}: preparing {variant} ({runtime}); this ingests the whole corpus")
 
     directory = run_directory(spec)
-    pdf_prepare = corpora.is_pdf(spec.dataset)
-    resume = pdf_prepare and (directory / "run-config.json").is_file()
+    resume = (directory / "run-config.json").is_file()
     try:
         run_suite.run_dataset(spec.dataset, suite_arguments(spec, resume), spec.runName)
     except MemoryPausedError:
-        if not pdf_prepare:
-            raise
         spec.state = "memory-paused"
-        spec.message = "Memory safeguard stopped preparation. Resume to continue from saved PDFs."
+        spec.message = "Memory safeguard stopped preparation. Resume to continue from saved documents."
         save_job(spec)
         return spec.state
 

@@ -44,9 +44,11 @@ Jobs search the copy that matches the saved chunk setting; runs record it in `ru
 (`corpus`) and in the run name (`-t256o32-`). PDF preparation releases the embedding model
 before extraction. Each page layout or table crop runs inference in a fresh process with just
 the models it needs. The process exits before the next render. This trades model reload time
-for lower peak memory. Resume an interrupted PDF job or prepare the same variant again to reuse
-its committed PDFs, including those saved by older harness versions. The worker verifies the PDF
-contents and page counts before continuing. Interrupted text copies are rebuilt from scratch.
+for lower peak memory. Resume an interrupted prepare job, or prepare the same variant again, to
+reuse its committed documents. PDF copies keep the PDFs saved by older harness versions too, and
+the worker verifies their contents and page counts before continuing. Text copies find each
+committed document by the content hash in its stored file name, so finished documents are not
+sent or embedded again.
 Each prepared copy keeps its document mapping beside its database.
 
 ## Managing corpus copies

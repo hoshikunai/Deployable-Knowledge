@@ -1162,5 +1162,63 @@ class ShortDocumentTests(unittest.TestCase):
             self.ingest({"empty": {"title": "", "text": ""}}, {"empty"})
 
 
+class TextPrepareResumeTests(unittest.TestCase):
+    CORPUS = {
+        "a": {"title": "Masks", "text": "Masks reduce spread."},
+        "b": {"title": "Vaccines", "text": "Vaccines train immunity."},
+        "c": {"title": "Masks", "text": "Masks reduce spread."},
+    }
+
+    def runtime_with(self, root: Path, rows: list[tuple[str, str]]) -> None:
+        import sqlite3
+
+        with closing(sqlite3.connect(root / "app.db")) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS documents (id TEXT, source_path TEXT)")
+            db.executemany("INSERT INTO documents VALUES (?, ?)", rows)
+
+    def managed_path(self, document: dict[str, str]) -> str:
+        import hashlib
+
+        content = harness_run.corpus_content(document)
+        return f"documents\\{hashlib.sha256(content.encode()).hexdigest()[:16]}.md"
+
+    def ingest(self, root: Path, client: MagicMock):
+        with patch("builtins.print"):
+            return harness_run.ingest_corpus(
+                client, self.CORPUS, set(), set(), root / "mapping.json", prepare_runtime=root
+            )
+
+    def test_committed_documents_are_recovered_without_sending_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.runtime_with(root, [("app-a", self.managed_path(self.CORPUS["a"]))])
+            def commit_vaccines(title: str, text: str) -> dict[str, str]:
+                self.runtime_with(root, [("app-b", self.managed_path(self.CORPUS["b"]))])
+                return {"documentId": "app-b"}
+
+            client = MagicMock()
+            client.ingest_document.side_effect = commit_vaccines
+            beir_to_application, application_to_beir, aliases, _ = self.ingest(root, client)
+            client.ingest_document.assert_called_once_with(
+                title="Vaccines", text="Vaccines\n\nVaccines train immunity."
+            )
+            self.assertEqual(beir_to_application, {"a": "app-a", "b": "app-b", "c": "app-a"})
+            self.assertEqual(application_to_beir, {"app-a": "a", "app-b": "b"})
+            self.assertEqual(aliases, {"app-a": ["a", "c"]})
+
+    def test_documents_outside_the_corpus_stop_the_prepare(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.runtime_with(root, [
+                ("app-a", self.managed_path(self.CORPUS["a"])),
+                ("app-b", self.managed_path(self.CORPUS["b"])),
+                ("app-old", "documents\\0123456789abcdef.md"),
+            ])
+            client = MagicMock()
+            with self.assertRaisesRegex(RuntimeError, "1 document\\(s\\) outside the current corpus"):
+                self.ingest(root, client)
+            client.ingest_document.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

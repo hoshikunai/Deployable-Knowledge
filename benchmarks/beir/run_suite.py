@@ -397,7 +397,7 @@ def stop_server(
     log_file.close()
 
 
-def harness_options(arguments: argparse.Namespace, pdf_prepare_runtime: Path | None) -> list[str]:
+def harness_options(arguments: argparse.Namespace, prepare_runtime_path: Path | None) -> list[str]:
     """Optional run.py flags; run.py records and checks the Vulkan device the server sees."""
     options: list[str] = []
     vulkan_device = getattr(arguments, "vulkan_device", None)
@@ -413,8 +413,8 @@ def harness_options(arguments: argparse.Namespace, pdf_prepare_runtime: Path | N
         options += ["--vulkan-device", str(vulkan_device)]
     if getattr(arguments, "prepare_only", False):
         options.append("--prepare-only")
-    if pdf_prepare_runtime is not None:
-        options += ["--pdf-prepare-runtime", str(pdf_prepare_runtime)]
+    if prepare_runtime_path is not None:
+        options += ["--prepare-runtime", str(prepare_runtime_path)]
     if getattr(arguments, "resume", False):
         options.append("--resume")
     return options
@@ -434,7 +434,8 @@ def run_dataset(
     if lease_owner.fd is None or lease_owner.metadata.get('pid') != os.getpid():
         raise RuntimeError('invalid lease owner')
     dataset_path = download_dataset(dataset, DATASETS_ROOT)
-    pdf_prepare = getattr(arguments, "prepare_only", False) and is_pdf_dataset(dataset_path)
+    prepare = getattr(arguments, "prepare_only", False)
+    pdf_prepare = prepare and is_pdf_dataset(dataset_path)
     runtime = prepare_runtime(
         dataset,
         share_model_cache=not arguments.no_shared_model_cache,
@@ -491,7 +492,7 @@ def run_dataset(
             command += ["--reuse-existing-runtime", "--reuse-document-mapping",
                         str(arguments.reuse_document_mapping), "--runtime-fingerprint",
                         hashlib.sha256(json.dumps(runtime_identity, sort_keys=True).encode()).hexdigest()]
-        command += harness_options(arguments, runtime if pdf_prepare else None)
+        command += harness_options(arguments, runtime if prepare else None)
         child =subprocess.Popen(command, cwd=REPOSITORY_ROOT, **new_group_kwargs())
         resume_command = (f"python benchmarks/rag-evaluation/full_beir_plan.py --execute --resume "
                           f"--dataset {dataset} --run-name {run_name} "
@@ -499,7 +500,7 @@ def run_dataset(
                           f"--timeout-minutes {getattr(arguments, 'timeout_seconds', 2700) // 60}")
         if getattr(arguments, "reuse_existing_runtime", False):
             resume_command += f" --reuse-existing-runtime --reuse-document-mapping {arguments.reuse_document_mapping}"
-        if pdf_prepare:
+        if prepare:
             resume_command = f"npm run bench -- resume {dataset}-{run_name}"
         supervisor_directory = RUNS_ROOT / f".supervisor-{dataset}-{run_name}"
         watchdog = MemoryWatchdog([process.pid, child.pid], ceiling=getattr(arguments, "memory_ceiling", 7*1024**3), warning=getattr(arguments, "memory_warning", 6*1024**3), resume_command=resume_command, status_path=supervisor_directory/'status.json', samples_path=supervisor_directory/'memory-samples.jsonl')

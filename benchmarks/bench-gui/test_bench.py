@@ -365,15 +365,19 @@ class CorpusVariantTests(unittest.TestCase):
             self.assertEqual(corpora.copy_variant(marker)[-1], "cpu")
             self.assertEqual(corpora.copy_variant({"dataset": "scifact"})[-1], "auto")
 
-    def test_start_preparing_only_replaces_unfinished_copies(self) -> None:
+    def test_start_preparing_continues_only_unfinished_copies(self) -> None:
         chunking = {"maxTokens": 256, "overlapTokens": 32}
         with tempfile.TemporaryDirectory() as root, \
                 patch.object(corpora.paths, "RUNTIME_ROOT", Path(root)), \
                 patch.object(corpora, "dataset_files_present", return_value=True):
             runtime = corpora.start_preparing("scifact", chunking)
-            (runtime / "partial.db").write_text("x")
-            corpora.start_preparing("scifact", chunking)  # an unfinished copy is rebuilt
-            self.assertFalse((runtime / "partial.db").exists())
+            (runtime / "app.db").write_bytes(b"partial database")
+            corpora.start_preparing("scifact", chunking)  # an unfinished copy is continued
+            self.assertEqual((runtime / "app.db").read_bytes(), b"partial database")
+            marker = json.loads((runtime / "beir-dataset.json").read_text())
+            corpora.write_marker(runtime, {**marker, "embeddingModel": "other-model"})
+            with self.assertRaisesRegex(ValueError, "different settings"):
+                corpora.start_preparing("scifact", chunking)
             corpora.write_marker(runtime, {"dataset": "scifact", "state": "prepared"})
             with self.assertRaises(ValueError):
                 corpora.start_preparing("scifact", chunking)
