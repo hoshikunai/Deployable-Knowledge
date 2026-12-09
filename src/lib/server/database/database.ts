@@ -17,7 +17,10 @@ export const databaseClient: Client = building
 	? buildTimeClient
 	: createClient({
 			url: 'file:app.db',
-			authToken: process.env.DATABASE_AUTH_TOKEN
+			authToken: process.env.DATABASE_AUTH_TOKEN,
+			// Write transactions begin IMMEDIATE, so a second concurrent writer waits for the
+			// first instead of failing at once with SQLITE_BUSY.
+			timeout: 30_000
 		});
 
 /**

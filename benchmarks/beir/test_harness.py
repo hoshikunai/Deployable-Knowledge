@@ -30,7 +30,8 @@ from run import (
     validate_public_results,
 )
 from app_client import DeployableKnowledgeClient
-from run_suite import parsing_environment, select_available_port, validate_existing_runtime_schema
+from run_suite import (embedding_worker_environment, harness_options, parsing_environment,
+    select_available_port, selected_vulkan_device, validate_existing_runtime_schema)
 
 
 class DocumentDepthTests(unittest.TestCase):
@@ -435,6 +436,7 @@ class SharedCacheLinkTests(unittest.TestCase):
                   patch.object(run_suite, "SHARED_MODEL_CACHE", Path(root) / "missing"),
                   patch.object(run_suite, "SHARED_EMBEDDING_CACHE", Path(root) / "missing"),
                   patch.object(run_suite, "SHARED_OCR_CACHE", Path(root) / "missing"),
+                  patch.object(run_suite, "SHARED_IMAGE_DESCRIPTION_CACHE", Path(root) / "missing"),
                   patch.object(run_suite, "SHARED_TABLE_CACHE", shared),
                   patch.object(run_suite, "WINDOWS", True),
                   patch.dict(sys.modules, {"_winapi": fake_winapi})):
@@ -955,7 +957,8 @@ class DuplicateDocumentTests(unittest.TestCase):
     def test_pdf_ingestion_sets_parsing_and_checks_page_counts(self) -> None:
         manifest = {"documents": [{"id": "manual", "file": "pdfs/manual.pdf", "pages": 3}]}
         client = MagicMock()
-        client.set_table_recognition.return_value = {"pdfPageCleanup": False}
+        client.set_table_recognition.return_value = {"pdfPageCleanup": False,
+                                                      "pdfImageDescriptions": False}
         client.ingest_file.return_value = {"documentId": "app-1", "pageCount": 3, "chunkCount": 7}
         with tempfile.TemporaryDirectory() as directory:
             mapping_path = Path(directory) / "mapping.json"
@@ -976,7 +979,8 @@ class DuplicateDocumentTests(unittest.TestCase):
     def test_pdf_cleanup_parsing_needs_a_server_with_cleanups(self) -> None:
         manifest = {"documents": [{"id": "manual", "file": "pdfs/manual.pdf", "pages": 3}]}
         client = MagicMock()
-        client.set_table_recognition.return_value = {"pdfPageCleanup": False}
+        client.set_table_recognition.return_value = {"pdfPageCleanup": False,
+                                                      "pdfImageDescriptions": False}
         with tempfile.TemporaryDirectory() as directory:
             mapping_path = Path(directory) / "mapping.json"
             with self.assertRaisesRegex(RuntimeError, "PDF cleanups"):
@@ -987,7 +991,8 @@ class DuplicateDocumentTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "PDF cleanups"):
                 harness_run.ingest_pdf_corpus(client, Path(directory), manifest, "docling",
                                               mapping_path)
-            client.set_table_recognition.return_value = {"pdfPageCleanup": True}
+            client.set_table_recognition.return_value = {"pdfPageCleanup": True,
+                                                          "pdfImageDescriptions": False}
             client.ingest_file.return_value = {"documentId": "app-1", "pageCount": 3,
                                                "chunkCount": 7}
             harness_run.ingest_pdf_corpus(client, Path(directory), manifest, "docling-cleanup",
@@ -996,6 +1001,30 @@ class DuplicateDocumentTests(unittest.TestCase):
             client.search.assert_not_called()
             self.assertEqual(json.loads(mapping_path.read_text())["documentParsing"],
                              "docling-cleanup")
+
+    def test_image_description_parsing_needs_a_server_with_descriptions(self) -> None:
+        manifest = {"documents": [{"id": "manual", "file": "pdfs/manual.pdf", "pages": 3}]}
+        client = MagicMock()
+        client.set_table_recognition.return_value = {"pdfPageCleanup": False,
+                                                      "pdfImageDescriptions": False}
+        with tempfile.TemporaryDirectory() as directory:
+            mapping_path = Path(directory) / "mapping.json"
+            with self.assertRaisesRegex(RuntimeError, "image descriptions"):
+                harness_run.ingest_pdf_corpus(client, Path(directory), manifest,
+                                              "image-descriptions", mapping_path)
+            client.ingest_file.assert_not_called()
+            client.set_table_recognition.return_value = {"pdfPageCleanup": False,
+                                                          "pdfImageDescriptions": True}
+            with self.assertRaisesRegex(RuntimeError, "image descriptions"):
+                harness_run.ingest_pdf_corpus(client, Path(directory), manifest, "standard",
+                                              mapping_path)
+            client.ingest_file.return_value = {"documentId": "app-1", "pageCount": 3,
+                                               "chunkCount": 7}
+            harness_run.ingest_pdf_corpus(client, Path(directory), manifest,
+                                          "image-descriptions", mapping_path)
+            client.set_table_recognition.assert_called_with(False)
+            self.assertEqual(json.loads(mapping_path.read_text())["documentParsing"],
+                             "image-descriptions")
 
     def test_pdf_prepare_recovers_committed_upload_before_mapping_was_written(self) -> None:
         import hashlib
@@ -1018,7 +1047,8 @@ class DuplicateDocumentTests(unittest.TestCase):
                 db.execute("CREATE TABLE documents (id TEXT, source_path TEXT)")
                 db.execute("INSERT INTO documents VALUES (?, ?)", ("app-a", managed))
             client = MagicMock()
-            client.set_table_recognition.return_value = {"pdfPageCleanup": True}
+            client.set_table_recognition.return_value = {"pdfPageCleanup": True,
+                                                          "pdfImageDescriptions": False}
             client.ingest_file.return_value = {"documentId": "app-b", "pageCount": 5, "chunkCount": 9}
             with patch.object(harness_run, "count_pages", return_value={old_pdf: 3}) as pages:
                 mapping, _, _, _ = harness_run.ingest_pdf_corpus(
@@ -1049,8 +1079,10 @@ class DuplicateDocumentTests(unittest.TestCase):
             with patch.object(harness_run, "count_pages", return_value={pdf: 2}):
                 self.assertEqual(harness_run.committed_pdfs(root, root, documents), {"a": "app-a"})
 
-    def test_only_cleanup_parsing_sets_the_server_flag(self) -> None:
+    def test_only_cleanup_and_image_description_parsing_set_server_flags(self) -> None:
         self.assertEqual(parsing_environment("docling-cleanup"), {"RAG_PDF_PAGE_CLEANUP": "true"})
+        self.assertEqual(parsing_environment("image-descriptions"),
+                         {"RAG_PDF_IMAGE_DESCRIPTIONS": "true"})
         for mode in ("standard", "docling", None):
             self.assertEqual(parsing_environment(mode), {})
 
@@ -1218,6 +1250,133 @@ class TextPrepareResumeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "1 document\\(s\\) outside the current corpus"):
                 self.ingest(root, client)
             client.ingest_document.assert_not_called()
+
+
+class ParallelIngestTests(unittest.TestCase):
+    CORPUS = {
+        "a": {"title": "Masks", "text": "Masks reduce spread."},
+        "b": {"title": "Vaccines", "text": "Vaccines train immunity."},
+        "c": {"title": "Masks", "text": "Masks reduce spread."},
+        "d": {"title": "Ventilation", "text": "Open windows dilute aerosols."},
+    }
+
+    def test_gpus_sends_documents_at_once_and_maps_them_in_corpus_order(self) -> None:
+        import threading
+
+        lock = threading.Lock()
+        in_flight = 0
+        peak = 0
+        started = threading.Barrier(3, timeout=5)
+        calls: list[str] = []
+
+        def ingest_document(title: str, text: str) -> dict[str, str]:
+            nonlocal in_flight, peak
+            with lock:
+                calls.append(title)
+                in_flight += 1
+                peak = max(peak, in_flight)
+            started.wait()
+            with lock:
+                in_flight -= 1
+            return {"documentId": f"app-{title}"}
+
+        client = MagicMock()
+        client.ingest_document.side_effect = ingest_document
+        with tempfile.TemporaryDirectory() as directory, patch("builtins.print"):
+            beir_to_application, application_to_beir, aliases, _ = harness_run.ingest_corpus(
+                client, self.CORPUS, set(), set(), Path(directory) / "mapping.json", "gpus"
+            )
+        self.assertEqual(sorted(calls), ["Masks", "Vaccines", "Ventilation"])
+        self.assertEqual(peak, 3)
+        self.assertEqual(beir_to_application, {"a": "app-Masks", "b": "app-Vaccines",
+                                               "c": "app-Masks", "d": "app-Ventilation"})
+        self.assertEqual(application_to_beir, {"app-Masks": "a", "app-Vaccines": "b",
+                                               "app-Ventilation": "d"})
+        self.assertEqual(aliases, {"app-Masks": ["a", "c"]})
+
+    def test_only_a_short_window_of_documents_waits_in_the_queue(self) -> None:
+        import threading
+        import time
+
+        corpus = {f"d{index}": {"title": f"T{index}", "text": f"Text number {index}."}
+                  for index in range(40)}
+        release = threading.Event()
+        submitted = 0
+
+        class CountingExecutor(harness_run.ThreadPoolExecutor):
+            def submit(self, *args, **kwargs):
+                nonlocal submitted
+                submitted += 1
+                return super().submit(*args, **kwargs)
+
+        def ingest_document(title: str, text: str) -> dict[str, str]:
+            release.wait(5)
+            return {"documentId": f"app-{title}"}
+
+        client = MagicMock()
+        client.ingest_document.side_effect = ingest_document
+        with (tempfile.TemporaryDirectory() as directory, patch("builtins.print"),
+              patch.object(harness_run, "ThreadPoolExecutor", CountingExecutor),
+              patch.dict(harness_run.PARALLEL_INGEST_REQUESTS, {"gpus": 2})):
+            result: list[object] = []
+            worker = threading.Thread(target=lambda: result.append(harness_run.ingest_corpus(
+                client, corpus, set(), set(), Path(directory) / "mapping.json", "gpus")))
+            worker.start()
+            deadline = time.monotonic() + 5
+            while submitted < 8 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.2)
+            queued_while_blocked = submitted
+            release.set()
+            worker.join(10)
+        self.assertEqual(queued_while_blocked, 2 * harness_run.INGEST_QUEUE_PER_REQUEST)
+        self.assertEqual(submitted, 40)
+        self.assertEqual(len(result[0][0]), 40)
+
+    def test_other_devices_send_one_document_at_a_time(self) -> None:
+        self.assertEqual(harness_run.PARALLEL_INGEST_REQUESTS.get("vulkan", 1), 1)
+        self.assertEqual(harness_run.PARALLEL_INGEST_REQUESTS.get("auto", 1), 1)
+
+    def test_a_failed_document_stops_the_prepare(self) -> None:
+        client = MagicMock()
+        client.ingest_document.side_effect = [{"documentId": "app-a"}, RuntimeError("server down"),
+                                              {"documentId": "app-d"}]
+        with (tempfile.TemporaryDirectory() as directory, patch("builtins.print"),
+              self.assertRaisesRegex(RuntimeError, "server down")):
+            harness_run.ingest_corpus(client, self.CORPUS, set(), set(),
+                                      Path(directory) / "mapping.json", "gpus")
+
+    def test_gpus_runs_one_cuda_worker_per_nvidia_gpu(self) -> None:
+        with patch("run_suite.nvidia_gpu_names", return_value=["RTX A5000", "RTX A5000"]):
+            self.assertEqual(embedding_worker_environment("gpus"),
+                             {"RAG_EMBEDDING_WORKERS": "cuda:0,cuda:1"})
+        with (patch("run_suite.nvidia_gpu_names", return_value=[]),
+              self.assertRaisesRegex(RuntimeError, "no NVIDIA GPU")):
+            embedding_worker_environment("gpus")
+        self.assertEqual(embedding_worker_environment("vulkan"), {})
+
+    def test_gpus_ignores_the_vulkan_device_setting(self) -> None:
+        gpus = Namespace(embedding_device="gpus", vulkan_device=1)
+        self.assertIsNone(selected_vulkan_device(gpus))
+        self.assertNotIn("--vulkan-device", harness_options(gpus, None))
+        vulkan = Namespace(embedding_device="vulkan", vulkan_device=1)
+        self.assertEqual(selected_vulkan_device(vulkan), 1)
+        self.assertIn("--vulkan-device", harness_options(vulkan, None))
+
+    def test_gpus_expects_the_cuda_backend_and_records_nvidia_gpus(self) -> None:
+        client = DeviceClient(backend="vulkan")
+        client.device = "gpu"
+        with self.assertRaisesRegex(RuntimeError, "'vulkan' backend, not cuda"):
+            harness_run.verify_embedding_device(client, "gpus", "probe")
+        client.backend = "cuda"
+        harness_run.verify_embedding_device(client, "gpus", "probe")
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.object(harness_run, "nvidia_gpu_names", return_value=["RTX A5000"] * 2)):
+            path = Path(directory) / "server-environment.json"
+            harness_run.record_server_environment(client, path)
+            environment = json.loads(path.read_text())
+        self.assertEqual(environment["embeddingBackend"], "cuda")
+        self.assertEqual(environment["gpus"], ["RTX A5000", "RTX A5000"])
 
 
 if __name__ == "__main__":

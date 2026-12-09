@@ -12,7 +12,8 @@ import {
 	type PdfDocument
 } from './page-images.ts';
 import { collectRecognizedTables } from './tables/table-extract.ts';
-import { lowMemoryPdfPrepare, pdfPageCleanup } from './pdf-config.ts';
+import { lowMemoryPdfPrepare, pdfImageDescriptions, pdfPageCleanup } from './pdf-config.ts';
+import { describeImage, unloadImageDescriber } from './image-descriptions.ts';
 import { joinCrossPageSentences, stripRepeatedPageLines } from './page-cleanup.ts';
 import {
 	normalizeWhitespace,
@@ -120,8 +121,12 @@ async function ocrEmbeddedImages(
 	onPageProgress?: (current: number, total: number) => void
 ): Promise<Map<number, string[]>> {
 	const textByPage = new Map<number, string[]>();
+	const addText = (pageNumber: number, text: string) => {
+		textByPage.set(pageNumber, [...(textByPage.get(pageNumber) ?? []), text]);
+	};
 	let session: OcrSession | undefined;
 	let failures = 0;
+	let ocrStopped = false;
 
 	try {
 		for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
@@ -146,6 +151,12 @@ async function ocrEmbeddedImages(
 					page: pageNumber,
 					width: image.width
 				};
+				if (pdfImageDescriptions) {
+					const description = await describeImage(image);
+					if (description) addText(pageNumber, description);
+				}
+				if (ocrStopped) continue;
+
 				try {
 					session ??= await createOcrSession();
 
@@ -165,7 +176,7 @@ async function ocrEmbeddedImages(
 					}
 
 					if (text && confidence >= minConfidence) {
-						textByPage.set(pageNumber, [...(textByPage.get(pageNumber) ?? []), text]);
+						addText(pageNumber, text);
 					} else if (text) {
 						ocrLog.debug('Discarded low-confidence OCR text', {
 							...imageFields,
@@ -186,7 +197,8 @@ async function ocrEmbeddedImages(
 						ocrLog.error('OCR stopped after repeated failures; continuing without image text', {
 							failures
 						});
-						return textByPage;
+						if (!pdfImageDescriptions) return textByPage;
+						ocrStopped = true;
 					}
 				}
 			}
@@ -317,6 +329,7 @@ export async function extractText(
 			durationMs: Date.now() - ocrStarted,
 			pagesWithText: ocrTextByPage.size
 		});
+		if (lowMemoryPdfPrepare) await unloadImageDescriber();
 
 		if (lowMemoryPdfPrepare) {
 			// Limit decoding only for OCR. Table recognition must see the full original page.

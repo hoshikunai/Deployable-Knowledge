@@ -54,6 +54,10 @@ DOCUMENT_PARSING: dict[str, dict[str, Any]] = {
                         "description": "Docling + TableFormer, plus the benchmark-only page cleanups "
                                        "(RAG_PDF_PAGE_CLEANUP): strips running headers, joins "
                                        "sentences across pages"},
+    "image-descriptions": {"label": "Current chunking + image descriptions", "tag": "vision",
+                           "description": "The app default, plus a benchmark-only SmolVLM-500M "
+                                          "description of each embedded image "
+                                          "(RAG_PDF_IMAGE_DESCRIPTIONS)"},
 }
 DEFAULT_DOCUMENT_PARSING = "standard"
 assert tuple(DOCUMENT_PARSING) == DOCUMENT_PARSING_MODES
@@ -67,6 +71,9 @@ EMBEDDING_DEVICES: dict[str, dict[str, Any]] = {
     "vulkan": {"label": "Vulkan GPU", "tag": "vulkan",
                "description": "llama.cpp on a Vulkan GPU; fails if none is visible. "
                               "Pick one GPU with the Vulkan device setting"},
+    "gpus": {"label": "Every NVIDIA GPU", "tag": "gpus",
+             "description": "One llama.cpp CUDA worker per NVIDIA GPU, with several text "
+                            "documents ingesting at once; ignores the Vulkan device setting"},
 }
 DEFAULT_EMBEDDING_DEVICE = "auto"
 assert tuple(EMBEDDING_DEVICES) == tuple(EMBEDDING_DEVICE_SETTINGS)

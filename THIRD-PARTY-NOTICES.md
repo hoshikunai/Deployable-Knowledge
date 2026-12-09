@@ -148,6 +148,7 @@ By downloading a Gemma model through this application, you agree to those terms.
   [WeSpeaker](https://github.com/wenet-e2e/wespeaker) `wespeaker-voxceleb-resnet34-LM` pretrained
   speaker embedding model, trained on VoxCeleb. CC-BY-4.0.
 - `cross-encoder/ettin-reranker-32m-v1` — default cross-encoder reranking. Apache-2.0.
+- `cross-encoder/ettin-reranker-68m-v1` and `cross-encoder/ettin-reranker-150m-v1` — larger cross-encoders for benchmarking; downloaded only when selected. Apache-2.0.
 - `Xenova/ms-marco-MiniLM-L-6-v2` — alternative cross-encoder reranking. Apache-2.0.
 - `Xenova/bge-small-en-v1.5` — benchmark-only embeddings, downloaded only when
   `RAG_EMBEDDING_MODEL` selects it for a retrieval benchmark and never offered in Settings.

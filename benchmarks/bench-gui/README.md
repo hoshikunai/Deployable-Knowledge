@@ -111,6 +111,13 @@ The **Embedding device** choice on the Run tab sets where llama.cpp embeds chunk
 - **CPU**: llama.cpp on the CPU only (copies named `runtime-<dataset>-cpu`).
 - **Vulkan GPU**: llama.cpp on a Vulkan GPU (copies named `runtime-<dataset>-vulkan`). The prepare
   stops before ingesting anything if the app server sees no Vulkan device.
+- **Every NVIDIA GPU** (`gpus`): one llama.cpp CUDA worker process per NVIDIA GPU (copies named
+  `runtime-<dataset>-gpus`), with eight text documents ingesting at once so every worker stays
+  busy. It needs `nvidia-smi` and the CUDA build of node-llama-cpp (installed by `npm ci` on
+  Linux), and ignores the Vulkan device setting. llama.cpp on its own splits one model across
+  every GPU it sees and runs the layers in turn, which is slower than one GPU; separate workers
+  are what make the GPUs embed side by side. Documents reach the database in a different order
+  than a one-at-a-time prepare, so BM25 ties can break differently.
 
 A prepare stores the device in the copy's own settings, so later runs on that copy embed their
 queries on the same device. Each run checks the copy's device and the backend that actually
@@ -137,8 +144,16 @@ The **Document parsing** choice on the Run tab sets how PDFs are ingested:
   It is off in the app because the header strip can delete real text; see
   `benchmarks/beir/report_docs/PDF_CHUNKER_CLEANUPS.md`. Runs check that the server reports the
   same setting (`pdfPageCleanup` in search responses), so rebuild the app after pulling.
+- **Current chunking + image descriptions** (`image-descriptions`): the default path, with the
+  server started with `RAG_PDF_IMAGE_DESCRIPTIONS=true`. This benchmark-only flag has
+  SmolVLM-500M (int8, CPU) describe each embedded image at least 100 px on its shorter side, at
+  most 80 tokens, and adds the description as an `IMAGE` chunk next to the OCR text. Rendered scan
+  pages are skipped. Descriptions are cached by image hash in `.cache/image-descriptions`, which is
+  linked into every runtime, so repeated images are described once and a resumed prepare reuses
+  them. Prepares check that the server reports the setting (`pdfImageDescriptions` from
+  `GET /table-recognition`). Copies are named `runtime-<dataset>-vision`.
 
-OCR (Tesseract on embedded images) is the same in both modes. Each mode has its own corpus copy,
+OCR (Tesseract on embedded images) is the same in every mode. Each mode has its own corpus copy,
 e.g. `runtime-pdf-eval-001`, `runtime-pdf-eval-docling` and
 `runtime-pdf-eval-docling-cleanup`. Runs name the mode (`-docling-`, `-docling-cleanup-`) and
 record it in `run-config.json` (`documentParsing`).
@@ -191,6 +206,7 @@ npm run bench -- run nfcorpus --pipeline rrf-ettin --rerank-max-tokens 1024 --ch
 npm run bench -- prepare nfcorpus --chunk-tokens 256 --overlap-tokens 32
 npm run bench -- prepare scifact --embedding-model bge-small-en-v1.5
 npm run bench -- prepare scifact --embedding-device vulkan --vulkan-device 1
+npm run bench -- prepare trec-covid --embedding-device gpus
 npm run bench -- run scifact --pipeline rrf --embedding-model bge-small-en-v1.5
 npm run bench -- resume <run-id>
 npm run bench -- list
@@ -198,7 +214,10 @@ npm run bench -- scores <run-id> [<run-id> ...] [--markdown]
 npm run bench -- delete <run-id>
 ```
 
-Pipelines: `rrf` (RRF only), `rrf-ettin` (RRF + Ettin 32M), `rrf-msmarco` (RRF + MS MARCO MiniLM).
+Pipelines: `rrf` (RRF only), `rrf-ettin` (RRF + Ettin 32M), `rrf-ettin68` (RRF + Ettin 68M),
+`rrf-ettin150` (RRF + Ettin 150M), `rrf-msmarco` (RRF + MS MARCO MiniLM). The larger Ettin
+rerankers download on first use (69 MB and 151 MB) and run on the CPU like 32M, roughly 3× and 6×
+slower per query.
 
 ## How pipelines switch without a rebuild
 

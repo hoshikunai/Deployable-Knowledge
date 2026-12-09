@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { Llama, LlamaEmbeddingContext, LlamaModel } from 'node-llama-cpp';
+import type { Llama, LlamaModel, Token } from 'node-llama-cpp';
 import {
 	findLocalEmbeddingModel,
 	LOCAL_MODEL_PROVIDER_ID,
@@ -13,19 +13,24 @@ import type { EmbeddingBackend } from '#lib/types';
 import { createLogger } from '#lib/server/logging';
 import { AUTO_GPU, createGgufDownloader } from '#lib/server/providers/llamacpp-runtime';
 import { INFERENCE_THREADS } from '#lib/server/utils/inference-threads';
+import { EmbeddingWorkerPool, parseEmbeddingWorkers } from './llamacpp-workers';
 import { EmbeddingProvider, normalizeVector, type TokenCounter } from './provider';
 
 // Kept apart from `models/`, which the chat provider lists as chat models.
 const MODELS_DIR = resolve(process.cwd(), '.cache', 'embeddings');
 const log = createLogger('embedding');
+// Harness only, e.g. "cuda:0,cuda:1": GPU embeddings run in one worker process per listed GPU.
+const EMBEDDING_WORKERS = parseEmbeddingWorkers(process.env.RAG_EMBEDDING_WORKERS);
 
 type Runtime = {
 	fileName: string;
 	device: EmbeddingDevice;
+	backend: EmbeddingBackend;
 	llama: Llama;
 	model: LlamaModel;
-	context: LlamaEmbeddingContext;
 	maxTokens: number;
+	embed: (tokens: Token[]) => Promise<readonly number[]>;
+	dispose: () => Promise<void>;
 };
 
 type LlamaCppEmbeddingModel = Pick<LocalEmbeddingModel, 'repo' | 'fileName' | 'prefixes'> & {
@@ -59,6 +64,10 @@ function catalogModel(fileName: string): LlamaCppEmbeddingModel {
 	return model;
 }
 
+function usesWorkers(device: EmbeddingDevice): boolean {
+	return device !== 'cpu' && EMBEDDING_WORKERS.length > 0;
+}
+
 export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 	override id = LOCAL_MODEL_PROVIDER_ID;
 	override name = 'Local (llama.cpp)';
@@ -72,8 +81,7 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 	}
 
 	override backend(): EmbeddingBackend | null {
-		if (!this.runtime) return null;
-		return this.runtime.llama.gpu || 'cpu';
+		return this.runtime?.backend ?? null;
 	}
 
 	override embed(
@@ -82,23 +90,51 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 		fileName: string,
 		device: EmbeddingDevice
 	): Promise<Float32Array[]> {
+		const prefix = catalogModel(fileName).prefixes[task];
+		if (usesWorkers(device)) return this.embedOnWorkers(texts, prefix, fileName, device);
+
 		return this.serialize(async () => {
-			const { model, context, maxTokens } = await this.load(fileName, device);
-			const prefix = catalogModel(fileName).prefixes[task];
+			const runtime = await this.load(fileName, device);
 			const vectors: Float32Array[] = [];
 			try {
 				for (const text of texts) {
-					const tokens = model.tokenize(prefix + text).slice(0, maxTokens);
-					const { vector } = await context.getEmbeddingFor(tokens);
-					vectors.push(normalizeVector(vector));
+					const tokens = runtime.model.tokenize(prefix + text).slice(0, runtime.maxTokens);
+					vectors.push(normalizeVector(await runtime.embed(tokens)));
 				}
 			} catch (error) {
-				await this.release().catch((releaseError: unknown) => {
-					log.warn('Embedding model failed to unload', { model: fileName }, releaseError);
-				});
+				await this.releaseAfterFailure(fileName);
 				throw error;
 			}
 			return vectors;
+		});
+	}
+
+	// The workers own their models, so requests from concurrent ingestions run side by side.
+	private async embedOnWorkers(
+		texts: string[],
+		prefix: string,
+		fileName: string,
+		device: EmbeddingDevice
+	): Promise<Float32Array[]> {
+		const runtime = await this.serialize(() => this.load(fileName, device));
+		try {
+			return await Promise.all(
+				texts.map(async (text) => {
+					const tokens = runtime.model.tokenize(prefix + text).slice(0, runtime.maxTokens);
+					return normalizeVector(await runtime.embed(tokens));
+				})
+			);
+		} catch (error) {
+			await this.serialize(async () => {
+				if (this.runtime === runtime) await this.releaseAfterFailure(fileName);
+			});
+			throw error;
+		}
+	}
+
+	private async releaseAfterFailure(fileName: string): Promise<void> {
+		await this.release().catch((releaseError: unknown) => {
+			log.warn('Embedding model failed to unload', { model: fileName }, releaseError);
 		});
 	}
 
@@ -159,36 +195,68 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 		}
 
 		this.runtime = runtime;
-		const backend = runtime.llama.gpu || 'cpu';
 		const durationMs = Date.now() - started;
-		log.info('Embedding model ready', { backend, durationMs, model: fileName });
+		log.info('Embedding model ready', { backend: runtime.backend, durationMs, model: fileName });
 		return runtime;
 	}
 
 	private async createRuntime(fileName: string, device: EmbeddingDevice): Promise<Runtime> {
 		const { getLlama, LlamaLogLevel } = await import('node-llama-cpp');
+		const workers = usesWorkers(device);
 		// Error level only: llama.cpp logs a warning for every embedding otherwise.
 		const llama = await getLlama({
-			gpu: device === 'cpu' ? false : AUTO_GPU,
+			gpu: device === 'cpu' || workers ? false : AUTO_GPU,
 			logLevel: LlamaLogLevel.error
 		});
 
 		try {
-			if (device === 'gpu' && !llama.gpu) {
+			if (device === 'gpu' && !workers && !llama.gpu) {
 				throw new Error('No GPU (Vulkan or Metal) is available for embeddings.');
 			}
+			const modelPath = join(MODELS_DIR, fileName);
+			const catalogContextSize = catalogModel(fileName).contextSize;
+
+			if (workers) {
+				// This process only tokenizes; a vocabulary-only model reports no training context.
+				const model = await llama.loadModel({ modelPath, vocabOnly: true });
+				const pool = await EmbeddingWorkerPool.start(EMBEDDING_WORKERS, {
+					modelPath,
+					contextSize: catalogContextSize,
+					threads: INFERENCE_THREADS
+				});
+				return {
+					fileName,
+					device,
+					llama,
+					model,
+					backend: EMBEDDING_WORKERS[0].gpu,
+					maxTokens: pool.contextSize - 3,
+					embed: (tokens) => pool.embed(tokens),
+					dispose: () => pool.dispose()
+				};
+			}
+
 			const model = await llama.loadModel({
-				modelPath: join(MODELS_DIR, fileName),
+				modelPath,
 				gpuLayers: device === 'gpu' ? 'max' : 'auto'
 			});
-			const contextSize = catalogModel(fileName).contextSize ?? model.trainContextSize;
+			const contextSize = catalogContextSize ?? model.trainContextSize;
 			const context = await model.createEmbeddingContext({
 				contextSize,
 				batchSize: contextSize,
 				threads: INFERENCE_THREADS
 			});
-			// The context adds a start and end token and rejects input that fills it.
-			return { fileName, device, llama, model, context, maxTokens: contextSize - 3 };
+			return {
+				fileName,
+				device,
+				llama,
+				model,
+				backend: llama.gpu || 'cpu',
+				// The context adds a start and end token and rejects input that fills it.
+				maxTokens: contextSize - 3,
+				embed: async (tokens) => (await context.getEmbeddingFor(tokens)).vector,
+				dispose: () => context.dispose()
+			};
 		} catch (error) {
 			await llama.dispose();
 			throw error;
@@ -200,7 +268,7 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 		this.runtime = null;
 		if (!runtime) return;
 
-		await runtime.context.dispose();
+		await runtime.dispose();
 		await runtime.model.dispose();
 		await runtime.llama.dispose();
 	}

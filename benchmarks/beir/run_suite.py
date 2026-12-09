@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any, BinaryIO
 from urllib import error, request
 
-from dataset_catalog import DATASETS, QUERY_SPLITS, download_dataset, is_pdf_dataset, validate_dataset_name
+from dataset_catalog import (DATASETS, QUERY_SPLITS, download_dataset, is_pdf_dataset,
+    nvidia_gpu_names, validate_dataset_name)
 from app_client import APP_DEFAULT_EMBEDDING_MODEL
 
 
@@ -33,6 +34,8 @@ SHARED_EMBEDDING_CACHE = REPOSITORY_ROOT / ".cache" / "embeddings"
 # TableFormer/Heron models and Tesseract data, so PDF ingestion runs offline in every runtime
 SHARED_TABLE_CACHE = REPOSITORY_ROOT / ".cache" / "tables"
 SHARED_OCR_CACHE = REPOSITORY_ROOT / ".cache" / "tessdata"
+# SmolVLM descriptions keyed by image content, so every corpus copy reuses earlier ones
+SHARED_IMAGE_DESCRIPTION_CACHE = REPOSITORY_ROOT / ".cache" / "image-descriptions"
 sys.path.insert(0, str(REPOSITORY_ROOT))
 from benchmarks.benchmark_lease import (MemoryWatchdog, memory_preflight,
     BenchmarkLease, TimedOutError, MemoryPausedError, PREPARE_MIN_AVAILABLE, QUERY_MIN_AVAILABLE)
@@ -170,7 +173,7 @@ def prepare_runtime(dataset: str, share_model_cache: bool, runtime_id: str | Non
 
     if share_model_cache:
         for shared in (SHARED_MODEL_CACHE, SHARED_EMBEDDING_CACHE, SHARED_TABLE_CACHE,
-                       SHARED_OCR_CACHE):
+                       SHARED_OCR_CACHE, SHARED_IMAGE_DESCRIPTION_CACHE):
             if not shared.is_dir():
                 continue
             cache_parent = runtime / ".cache"
@@ -287,10 +290,30 @@ def vulkan_environment(vulkan_device: int | None) -> dict[str, str]:
     return {"GGML_VK_VISIBLE_DEVICES": str(vulkan_device)}
 
 
+def embedding_worker_environment(embedding_device: str | None) -> dict[str, str]:
+    """The gpus device embeds in one CUDA worker process per NVIDIA GPU."""
+    if embedding_device != "gpus":
+        return {}
+    gpus = nvidia_gpu_names()
+    if not gpus:
+        raise RuntimeError("The gpus embedding device found no NVIDIA GPU")
+    return {"RAG_EMBEDDING_WORKERS": ",".join(f"cuda:{index}" for index in range(len(gpus)))}
+
+
+def selected_vulkan_device(arguments: argparse.Namespace) -> int | None:
+    """The gpus device uses every NVIDIA GPU, so the Vulkan device setting does not apply."""
+    if getattr(arguments, "embedding_device", None) == "gpus":
+        return None
+    return getattr(arguments, "vulkan_device", None)
+
+
 def parsing_environment(document_parsing: str | None) -> dict[str, str]:
-    """PDF cleanups exist only behind a server flag; table recognition is switched over HTTP."""
+    """PDF cleanups and image descriptions exist only behind server flags; table recognition is
+    switched over HTTP."""
     if document_parsing == "docling-cleanup":
         return {"RAG_PDF_PAGE_CLEANUP": "true"}
+    if document_parsing == "image-descriptions":
+        return {"RAG_PDF_IMAGE_DESCRIPTIONS": "true"}
     return {}
 
 
@@ -308,6 +331,7 @@ def start_server(
     document_parsing: str | None = None,
     low_memory_pdf_prepare: bool = False,
     vulkan_device: int | None = None,
+    embedding_device: str | None = None,
 ) -> tuple[subprocess.Popen[bytes], BinaryIO, Path]:
     if heartbeat(base_url):
         raise RuntimeError(
@@ -335,6 +359,7 @@ def start_server(
         **embedding_environment(embedding_model),
         **parsing_environment(document_parsing),
         **vulkan_environment(vulkan_device),
+        **embedding_worker_environment(embedding_device),
         "RAG_LOW_MEMORY_PDF_PREPARE": "true" if low_memory_pdf_prepare else "false",
     }
     if low_memory_pdf_prepare and sys.platform.startswith("linux"):
@@ -400,7 +425,7 @@ def stop_server(
 def harness_options(arguments: argparse.Namespace, prepare_runtime_path: Path | None) -> list[str]:
     """Optional run.py flags; run.py records and checks the Vulkan device the server sees."""
     options: list[str] = []
-    vulkan_device = getattr(arguments, "vulkan_device", None)
+    vulkan_device = selected_vulkan_device(arguments)
     if getattr(arguments, "pipeline", None) is not None:
         options += ["--pipeline-json", json.dumps(arguments.pipeline)]
     if getattr(arguments, "corpus", None) is not None:
@@ -462,7 +487,8 @@ def run_dataset(
         embedding_model=getattr(arguments, "embedding_model", None),
         document_parsing=getattr(arguments, "document_parsing", None),
         low_memory_pdf_prepare=pdf_prepare,
-        vulkan_device=getattr(arguments, "vulkan_device", None),
+        vulkan_device=selected_vulkan_device(arguments),
+        embedding_device=getattr(arguments, "embedding_device", None),
     )
     run_name = getattr(arguments, "run_name", None) or f"{suite_id}-{arguments.split}"
     run_directory = RUNS_ROOT / f"{dataset}-{run_name}"

@@ -88,6 +88,22 @@ benchmarks/beir/.venv/bin/python \
 The downloader uses BEIR's official URL convention. A dataset still needs the
 standard `corpus.jsonl`, `queries.jsonl`, and `qrels/<split>.tsv` layout.
 
+## T2-RAGBench (financial text and tables)
+
+`build_t2ragbench_dataset.py` turns T2-RAGBench (EACL 2026, CC-BY-4.0) into three text datasets,
+one per subset, as the paper evaluates them: `t2rag-finqa`, `t2rag-convfinqa` and `t2rag-tatdqa`.
+Each document is one report page's text with its table in markdown, and each question has one
+gold page. Company names and years stay out of the documents, as in the papers. The test split
+holds every question of the source splits (23,088 in all), because the papers report on all of
+them. On this data a 2026 preprint found plain BM25 ahead of OpenAI's text-embedding-3-large.
+
+```bash
+benchmarks/beir/.venv/bin/python benchmarks/beir/build_t2ragbench_dataset.py
+```
+
+It downloads only the question files (about 165 MB, pinned to one revision of
+`G4KMU/t2-ragbench`), not the source PDFs.
+
 ## PDF corpora
 
 `pdf-eval` (8 Air Force PDFs) and `openrag-arxiv` (arXiv papers from Vectara's Open RAG
@@ -101,6 +117,15 @@ and `doc` (document) splits, and its query groups label table evidence and scann
 pages for `group_metrics.py --by table` and `--by textLayer`.
 
 See `report_docs/BUILDING_A_PDF_CORPUS.md` for how to build them all.
+
+## Private corpora (CUI and other restricted documents)
+
+`private_corpus.py` and `private_corpus_review.py` build a page-scored corpus from your own PDFs
+without sending them anywhere. A local Ollama model drafts questions (or you import your own),
+you review them in a local browser page, and every page that might also answer a question is
+pooled for you to judge. Datasets must be named `private-*`: Git ignores those folders, and the
+bench GUI lists them without naming them in `dataset_catalog.py`. See
+`report_docs/BUILDING_A_PRIVATE_CORPUS.md`.
 
 ## Embedding device
 

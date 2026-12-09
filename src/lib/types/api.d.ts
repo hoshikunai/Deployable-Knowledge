@@ -378,6 +378,8 @@ export interface ApiTableRecognitionStatus {
 	modelsInstalled: boolean;
 	modelsSizeBytes: number;
 	pdfPageCleanup: boolean;
+	/** Benchmark-only: embedded PDF images get a SmolVLM description chunk. */
+	pdfImageDescriptions: boolean;
 }
 
 export interface ApiTableRecognitionUpdate {

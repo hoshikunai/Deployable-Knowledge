@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,17 +18,36 @@ DATASET_NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # PDF datasets (built by build_pdf_dataset.py) carry this manifest; their corpus.jsonl lists
 # one entry per page, and the PDFs themselves are uploaded through the app's file ingestion.
 PDF_MANIFEST = "pdf-manifest.json"
+# Corpora built from private documents by private_corpus.py. Git ignores their folders, and they
+# are listed from this file in each folder rather than named in DATASETS.
+PRIVATE_DATASET_PREFIX = "private-"
+PRIVATE_CORPUS_INFO = "private-corpus.json"
 # How PDFs are parsed at ingestion: "standard" is the app default (pdf-parse tables);
 # "docling" turns on table recognition (Heron layout + TableFormer). OCR is the same for both.
-DOCUMENT_PARSING_MODES = ("standard", "docling", "docling-cleanup")
+DOCUMENT_PARSING_MODES = ("standard", "docling", "docling-cleanup", "image-descriptions")
 TABLE_RECOGNITION_MODES = ("docling", "docling-cleanup")
 # Where llama.cpp embeds, mapped to the app's embedding device setting. "vulkan" is the app's
-# "gpu", which refuses to fall back to the CPU.
-EMBEDDING_DEVICE_SETTINGS = {"auto": "auto", "cpu": "cpu", "vulkan": "gpu"}
+# "gpu", which refuses to fall back to the CPU. "gpus" is "gpu" too, served by one CUDA worker
+# process per NVIDIA GPU (RAG_EMBEDDING_WORKERS) while several documents ingest at once.
+EMBEDDING_DEVICE_SETTINGS = {"auto": "auto", "cpu": "cpu", "vulkan": "gpu", "gpus": "gpu"}
+# The llama.cpp backend each fixed device must report.
+EMBEDDING_DEVICE_BACKENDS = {"cpu": "cpu", "vulkan": "vulkan", "gpus": "cuda"}
 # A PDF manifest may score some qrel splits by page and others by whole document.
 RANKING_UNITS = ("page", "document")
 # Qrel splits the harness accepts; "doc" is the whole-document split of a PDF dataset.
 QUERY_SPLITS = ("test", "train", "dev", "doc")
+
+
+def nvidia_gpu_names() -> list[str]:
+    """NVIDIA GPUs in PCI bus order, which is how the app's CUDA workers number them."""
+    try:
+        listing = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True, text=True, check=True, timeout=30,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError(f"The gpus embedding device needs nvidia-smi: {error}") from error
+    return [line.strip() for line in listing.splitlines() if line.strip()]
 
 
 @dataclass(frozen=True)
@@ -97,6 +117,30 @@ DATASETS = (
         corpus_size="382K",
         test_queries="49",
     ),
+    # The three T2-RAGBench subsets, built locally by build_t2ragbench_dataset.py; not
+    # downloadable. Their test split holds every question of the source splits, as the paper
+    # reports, and each question has one gold context.
+    DatasetInfo(
+        name="t2rag-finqa",
+        description="Financial report pages with tables, T2-RAGBench FinQA (lexical-favoured)",
+        splits=("test",),
+        corpus_size="2.8K",
+        test_queries="8,281",
+    ),
+    DatasetInfo(
+        name="t2rag-convfinqa",
+        description="Financial report pages with tables, T2-RAGBench ConvFinQA (lexical-favoured)",
+        splits=("test",),
+        corpus_size="1.8K",
+        test_queries="3,458",
+    ),
+    DatasetInfo(
+        name="t2rag-tatdqa",
+        description="Financial report pages with tables, T2-RAGBench TAT-DQA (lexical-favoured)",
+        splits=("test",),
+        corpus_size="2.7K",
+        test_queries="11,349",
+    ),
     DatasetInfo(
         # Built locally by build_pdf_dataset.py from the app's PDF eval set; not downloadable.
         name="pdf-eval",
@@ -140,6 +184,27 @@ DATASETS = (
         test_queries="825",
     ),
 )
+
+
+def discover_private_datasets(datasets_root: Path) -> tuple[DatasetInfo, ...]:
+    """Private corpora built on this machine, from their private-corpus.json."""
+    found = []
+    for path in sorted(datasets_root.glob(f"{PRIVATE_DATASET_PREFIX}*/{PRIVATE_CORPUS_INFO}")):
+        try:
+            info = json.loads(path.read_text(encoding="utf-8"))
+            found.append(DatasetInfo(
+                name=path.parent.name,
+                description=info["description"],
+                splits=tuple(info["splits"]),
+                corpus_size=info["corpusSize"],
+                test_queries=f"{info['testQueries']:,}",
+            ))
+        except (ValueError, KeyError, TypeError) as error:
+            raise RuntimeError(f"Invalid {path}: {error}") from error
+    return tuple(found)
+
+
+DATASETS += discover_private_datasets(Path(__file__).resolve().parent / "datasets")
 
 
 def validate_dataset_name(dataset: str) -> str:

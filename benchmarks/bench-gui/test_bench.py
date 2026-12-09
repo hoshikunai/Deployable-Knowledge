@@ -414,6 +414,16 @@ class PipelineLabelTests(unittest.TestCase):
                      "ordered by document", "no title in reranker input"):
             self.assertIn(text, label)
 
+    def test_larger_ettin_pipelines_select_their_reranker(self) -> None:
+        for pipeline, reranker, label in (("rrf-ettin68", "ettin-68m", "RRF + Ettin 68M"),
+                                          ("rrf-ettin150", "ettin-150m", "RRF + Ettin 150M")):
+            config = make_spec(pipeline).pipeline_config()
+            self.assertEqual(pipeline_environment(config)["RAG_HYBRID_RERANKER"], reranker)
+            self.assertEqual(pipeline_key(config), pipeline)
+            self.assertEqual(describe_pipeline(config, 20), f"{label} · 100→40→20")
+            self.assertTrue(jobs.make_run_name(make_spec(pipeline), FIXED_TIME)
+                            .startswith(f"{pipeline}-p100-s40-o20-"))
+
 
 class EnvironmentTests(unittest.TestCase):
     def test_environment_labels(self) -> None:

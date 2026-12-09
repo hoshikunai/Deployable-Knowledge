@@ -29,6 +29,10 @@ PIPELINES: dict[str, dict[str, Any]] = {
     "rrf": {"label": "RRF only", "fusion": "rrf", "reranker": None, "maxTokens": None},
     "rrf-ettin": {"label": "RRF + Ettin 32M", "fusion": "rrf", "reranker": "ettin-32m",
                   "maxTokens": 7999},
+    "rrf-ettin68": {"label": "RRF + Ettin 68M", "fusion": "rrf", "reranker": "ettin-68m",
+                    "maxTokens": 7999},
+    "rrf-ettin150": {"label": "RRF + Ettin 150M", "fusion": "rrf", "reranker": "ettin-150m",
+                     "maxTokens": 7999},
     "rrf-msmarco": {"label": "RRF + MS MARCO MiniLM", "fusion": "rrf",
                     "reranker": "ms-marco-minilm-l6-v2", "maxTokens": 512},
 }
@@ -98,8 +102,10 @@ class Settings:
         for name in ("appPort", "guiPort"):
             if not 1024 <= getattr(self, name) <= 65535:
                 raise ValueError(f"{name} must be between 1024 and 65535")
-        if not 1 <= self.memoryCeilingGb <= 64:
-            raise ValueError("memoryCeilingGb must be between 1 and 64")
+        # Up to a workstation's RAM; the watchdog still pauses a job when the whole machine runs
+        # short of memory or swap, whatever this ceiling allows.
+        if not 1 <= self.memoryCeilingGb <= 1024:
+            raise ValueError("memoryCeilingGb must be between 1 and 1024")
         if self.chunkMaxTokens == 0:
             if self.chunkOverlapTokens != 0:
                 raise ValueError("chunkOverlapTokens needs a token chunk size")

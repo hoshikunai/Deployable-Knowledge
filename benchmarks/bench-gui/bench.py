@@ -193,8 +193,9 @@ def add_chunk_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--document-parsing", choices=list(corpora.DOCUMENT_PARSING),
                         help="PDF corpora: standard (app default) or docling (TableFormer tables).")
     parser.add_argument("--embedding-device", choices=list(corpora.EMBEDDING_DEVICES),
-                        help="Where llama.cpp embeds: auto (app default), cpu or vulkan; "
-                             "each non-auto device has its own corpus copy.")
+                        help="Where llama.cpp embeds: auto (app default), cpu, vulkan or gpus "
+                             "(one CUDA worker per NVIDIA GPU); each non-auto device has its "
+                             "own corpus copy.")
     parser.add_argument("--vulkan-device", type=int,
                         help="Vulkan device index the app server may use (-1 = every device).")
     parser.add_argument("--chunk-tokens", type=int,

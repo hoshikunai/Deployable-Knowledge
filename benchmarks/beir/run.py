@@ -12,6 +12,8 @@ import sqlite3
 import tempfile
 import hashlib
 import time
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Collection
@@ -23,11 +25,13 @@ from app_client import LLAMACPP_EMBEDDING_FILES, DeployableKnowledgeClient
 from build_pdf_dataset import count_pages
 from dataset_catalog import (
     DOCUMENT_PARSING_MODES,
+    EMBEDDING_DEVICE_BACKENDS,
     EMBEDDING_DEVICE_SETTINGS,
     QUERY_SPLITS,
     TABLE_RECOGNITION_MODES,
     download_dataset,
     load_pdf_manifest,
+    nvidia_gpu_names,
     split_ranking_unit,
     validate_dataset_name,
 )
@@ -41,6 +45,11 @@ METHODS = ("bm25", "semantic", "hybrid")
 K_VALUES = [1, 3, 5, 10]
 RUN_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 PUBLIC_MAPPING_SHA256 = "2f151186adc7433b2ce415c01d45965f59a5e6bbfe55f9478bf701b284d41905"
+# Text documents sent at once. The gpus device's worker processes only stay busy with several
+# documents in flight; every other device keeps one, so its copies are built as before.
+PARALLEL_INGEST_REQUESTS = {"gpus": 8}
+# Documents waiting per request: enough to keep every request busy.
+INGEST_QUEUE_PER_REQUEST = 4
 
 
 def atomic_write_json(path: Path, value: Any) -> None:
@@ -128,7 +137,7 @@ def verify_embedding_device(
         return
     client.search(query=probe_query, top_k=1)
     status = client.embedding_status()
-    expected_backend = "cpu" if device == "cpu" else "vulkan"
+    expected_backend = EMBEDDING_DEVICE_BACKENDS[device]
     if status["settings"]["device"] != EMBEDDING_DEVICE_SETTINGS[device]:
         raise RuntimeError(
             f"The corpus copy embeds on {status['settings']['device']!r}, not {device}"
@@ -148,12 +157,15 @@ def record_server_environment(
     gpus = client.vulkan_devices() if backend == "vulkan" else []
     if vulkan_device >= 0:
         gpus = [gpu for gpu in gpus if gpu["index"] == vulkan_device]
+    gpu_names = [gpu["name"] for gpu in gpus]
+    if backend == "cuda":
+        gpu_names = nvidia_gpu_names()
     atomic_write_json(path, {
         "embeddingBackend": backend,
         "embeddingDevice": status["settings"]["device"],
         "embeddingModel": status["settings"]["model"],
         "vulkanDevice": vulkan_device if vulkan_device >= 0 else None,
-        "gpus": [gpu["name"] for gpu in gpus],
+        "gpus": gpu_names,
     })
 
 
@@ -837,43 +849,71 @@ def ingest_corpus(
     skipped_documents: dict[str, dict[str, Any]] = {}
     committed = stored_documents(prepare_runtime) if prepare_runtime else {}
     recovered_count = 0
+    requests = PARALLEL_INGEST_REQUESTS.get(embedding_device, 1)
+
+    def ingest(title: str, text: str) -> str:
+        return client.ingest_document(title=title, text=text)["documentId"]
 
     print(f"Ingesting {len(corpus)} BEIR documents...")
     if committed:
         print(f"Recovering {len(committed)} documents committed by an earlier session")
-    for index, (beir_document_id, document) in enumerate(
-        corpus.items(), start=1
-    ):
-        title = document.get("title", "").strip() or beir_document_id
-        content = corpus_content(document)
-        if not content.split():
-            if beir_document_id in judged_document_ids:
-                raise RuntimeError(
-                    "A judged BEIR document cannot be indexed because it "
-                    f"has no title or text: {beir_document_id}"
-                )
-            skipped_documents[beir_document_id] = {"reason": "no-text"}
-            print(f"Skipped unjudged BEIR document {beir_document_id}: no title or text")
-            continue
+    if requests > 1:
+        print(f"Sending up to {requests} documents at once")
+    # Identical texts share one request, so the app never ingests the same document twice at
+    # once. Mappings are registered in corpus order whatever order the requests finish in, and
+    # only a short window of documents waits in the queue, so it never holds a copy of the corpus.
+    window = requests * INGEST_QUEUE_PER_REQUEST
+    known: dict[str, str] = {}
+    pending: dict[str, Future[str]] = {}
+    queued: deque[tuple[int, str, str]] = deque()
+    executor = ThreadPoolExecutor(max_workers=requests)
 
-        # The app stores pasted text as documents/<first 16 hex of its SHA-256>.md, so a
-        # committed document is found without sending it again. Text that cannot round-trip
-        # through UTF-8 hashes differently here and is simply sent; the app then reuses it.
-        digest = hashlib.sha256(content.encode("utf-8", "surrogatepass")).hexdigest()
-        application_document_id = committed.get(f"documents/{digest[:16]}.md")
-        if application_document_id is None:
-            application_document_id = client.ingest_document(title=title, text=content)["documentId"]
-        else:
-            recovered_count += 1
+    def register_oldest() -> None:
+        index, beir_document_id, digest = queued.popleft()
+        if digest not in known:
+            known[digest] = pending.pop(digest).result()
         register_document_mapping(
             beir_document_id=beir_document_id,
-            application_document_id=application_document_id,
+            application_document_id=known[digest],
             beir_to_application=beir_to_application,
             application_to_beir=application_to_beir,
             application_to_beir_aliases=application_to_beir_aliases,
         )
         if index % 100 == 0 or index == len(corpus):
             print(f"Ingested {index}/{len(corpus)} documents")
+
+    try:
+        for index, (beir_document_id, document) in enumerate(corpus.items(), start=1):
+            title = document.get("title", "").strip() or beir_document_id
+            content = corpus_content(document)
+            if not content.split():
+                if beir_document_id in judged_document_ids:
+                    raise RuntimeError(
+                        "A judged BEIR document cannot be indexed because it "
+                        f"has no title or text: {beir_document_id}"
+                    )
+                skipped_documents[beir_document_id] = {"reason": "no-text"}
+                print(f"Skipped unjudged BEIR document {beir_document_id}: no title or text")
+                continue
+
+            # The app stores pasted text as documents/<first 16 hex of its SHA-256>.md, so a
+            # committed document is found without sending it again. Text that cannot round-trip
+            # through UTF-8 hashes differently here and is simply sent; the app then reuses it.
+            digest = hashlib.sha256(content.encode("utf-8", "surrogatepass")).hexdigest()
+            committed_id = committed.get(f"documents/{digest[:16]}.md")
+            if committed_id is not None:
+                recovered_count += 1
+                known.setdefault(digest, committed_id)
+            elif digest not in known and digest not in pending:
+                pending[digest] = executor.submit(ingest, title, content)
+            queued.append((index, beir_document_id, digest))
+            if len(queued) >= window:
+                register_oldest()
+
+        while queued:
+            register_oldest()
+    finally:
+        executor.shutdown(wait=True, cancel_futures=True)
 
     if prepare_runtime:
         print(f"Recovered {recovered_count} committed documents")
@@ -958,6 +998,8 @@ def ingest_pdf_corpus(
     status = client.set_table_recognition(document_parsing in TABLE_RECOGNITION_MODES)
     if status.get("pdfPageCleanup") is not (document_parsing == "docling-cleanup"):
         raise RuntimeError("Server PDF cleanups do not match the prepare job. Rebuild with 'npm run build'.")
+    if status.get("pdfImageDescriptions") is not (document_parsing == "image-descriptions"):
+        raise RuntimeError("Server image descriptions do not match the prepare job. Rebuild with 'npm run build'.")
     documents = manifest["documents"]
     if len({document["id"] for document in documents}) != len(documents):
         raise RuntimeError("PDF document IDs must be unique within the manifest")

@@ -1,10 +1,17 @@
-import { Ettin } from './ettin';
+import { ETTIN_150M, ETTIN_32M, ETTIN_68M, Ettin } from './ettin';
 import { MsMarco } from './ms-marco';
 import type { CrossEncoder } from './cross-encoder';
 
 export const DEFAULT_CROSS_ENCODER_ID = 'ettin-32m';
 
-const builtInCrossEncoders: CrossEncoder[] = [new Ettin(), new MsMarco()];
+// Only the active cross-encoder is installed by setup; the larger Ettin sizes are for benchmarks
+// and download on first use when RAG_HYBRID_RERANKER selects them.
+const builtInCrossEncoders: CrossEncoder[] = [
+	new Ettin(ETTIN_32M),
+	new Ettin(ETTIN_68M),
+	new Ettin(ETTIN_150M),
+	new MsMarco()
+];
 
 export function listBuiltInCrossEncoders(): CrossEncoder[] {
 	return [...builtInCrossEncoders];

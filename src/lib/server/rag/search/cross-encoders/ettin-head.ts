@@ -5,42 +5,30 @@ import { resolve } from 'node:path';
 import type { FileProgressHandler } from '#lib/server/utils/download-progress';
 import { downloadVerifiedFile } from '#lib/server/utils/verified-download';
 
-const MODEL_ID = 'cross-encoder/ettin-reranker-32m-v1';
-const MODEL_REVISION = 'b33e5ceb5110773ea9cf5e00c9bedc83a8c2afdd';
-const HIDDEN_SIZE = 384;
 const LAYER_NORM_EPSILON = 1e-5;
+
+type HeadPart = 'dense' | 'layerNorm' | 'output';
+
+/** One Ettin reranker size: its pinned Hub revision and the head files' checksums. */
+export type EttinVariant = {
+	id: string;
+	name: string;
+	modelId: string;
+	revision: string;
+	hiddenSize: number;
+	headSha256: Record<HeadPart, string>;
+};
 
 type HeadAsset = {
 	cacheName: string;
 	remotePath: string;
-	sha256: string;
 };
 
 const HEAD_ASSETS = {
-	dense: {
-		cacheName: 'dense.safetensors',
-		remotePath: '2_Dense/model.safetensors',
-		sha256: 'ae4d8431b8ed8afeda16dd51608c4cb7e0f810724a91423dbbb867c047285000'
-	},
-	layerNorm: {
-		cacheName: 'layer-norm.safetensors',
-		remotePath: '3_LayerNorm/model.safetensors',
-		sha256: '3e8b5ae0d2716b538d0cdd8664bef438f20a09a1b79654fc09f19560197d3274'
-	},
-	output: {
-		cacheName: 'output.safetensors',
-		remotePath: '4_Dense/model.safetensors',
-		sha256: '03aa39279659756a52fb02cd569b97f2d1fb0d8036ab74d45c4736f358389e01'
-	}
-} satisfies Record<string, HeadAsset>;
-
-const HEAD_CACHE_DIR = resolve(
-	process.cwd(),
-	'.cache',
-	'transformersjs',
-	'ettin-reranker-32m-v1',
-	'head'
-);
+	dense: { cacheName: 'dense.safetensors', remotePath: '2_Dense/model.safetensors' },
+	layerNorm: { cacheName: 'layer-norm.safetensors', remotePath: '3_LayerNorm/model.safetensors' },
+	output: { cacheName: 'output.safetensors', remotePath: '4_Dense/model.safetensors' }
+} satisfies Record<HeadPart, HeadAsset>;
 
 type SafeTensorDescriptor = {
 	dtype: string;
@@ -49,6 +37,7 @@ type SafeTensorDescriptor = {
 };
 
 export type EttinHeadWeights = {
+	hiddenSize: number;
 	denseWeight: Float32Array;
 	layerNormWeight: Float32Array;
 	layerNormBias: Float32Array;
@@ -56,7 +45,7 @@ export type EttinHeadWeights = {
 	outputBias: number;
 };
 
-let headWeightsPromise: Promise<EttinHeadWeights> | undefined;
+const headWeightsPromises = new Map<string, Promise<EttinHeadWeights>>();
 
 function verifyChecksum(bytes: Uint8Array, expected: string, name: string): void {
 	const actual = createHash('sha256').update(bytes).digest('hex');
@@ -66,31 +55,42 @@ function verifyChecksum(bytes: Uint8Array, expected: string, name: string): void
 	}
 }
 
-function assetCachePath(asset: HeadAsset): string {
-	return resolve(HEAD_CACHE_DIR, asset.cacheName);
+function assetCachePath(variant: EttinVariant, asset: HeadAsset): string {
+	const repositoryName = variant.modelId.split('/').at(-1) ?? variant.modelId;
+	return resolve(
+		process.cwd(),
+		'.cache',
+		'transformersjs',
+		repositoryName,
+		'head',
+		asset.cacheName
+	);
 }
 
-export function isEttinHeadInstalled(): boolean {
-	return Object.values(HEAD_ASSETS).every((asset) => existsSync(assetCachePath(asset)));
+export function isEttinHeadInstalled(variant: EttinVariant): boolean {
+	return Object.values(HEAD_ASSETS).every((asset) => existsSync(assetCachePath(variant, asset)));
 }
 
 async function loadAsset(
-	asset: HeadAsset,
+	variant: EttinVariant,
+	part: HeadPart,
 	onFileProgress: FileProgressHandler
 ): Promise<Uint8Array> {
-	const cachePath = assetCachePath(asset);
+	const asset = HEAD_ASSETS[part];
+	const sha256 = variant.headSha256[part];
+	const cachePath = assetCachePath(variant, asset);
 
 	if (!existsSync(cachePath)) {
 		await downloadVerifiedFile({
-			url: `https://huggingface.co/${MODEL_ID}/resolve/${MODEL_REVISION}/${asset.remotePath}`,
+			url: `https://huggingface.co/${variant.modelId}/resolve/${variant.revision}/${asset.remotePath}`,
 			destination: cachePath,
-			sha256: asset.sha256,
+			sha256,
 			onProgress: (loaded, total) => onFileProgress(asset.cacheName, loaded, total)
 		});
 	}
 
 	const bytes = await readFile(cachePath);
-	verifyChecksum(bytes, asset.sha256, asset.cacheName);
+	verifyChecksum(bytes, sha256, asset.cacheName);
 	return bytes;
 }
 
@@ -146,28 +146,33 @@ function readFloatTensor(bytes: Uint8Array, name: string, expectedShape: number[
 }
 
 export function loadEttinHeadWeights(
+	variant: EttinVariant,
 	onFileProgress: FileProgressHandler
 ): Promise<EttinHeadWeights> {
-	if (!headWeightsPromise) {
-		headWeightsPromise = Promise.all([
-			loadAsset(HEAD_ASSETS.dense, onFileProgress),
-			loadAsset(HEAD_ASSETS.layerNorm, onFileProgress),
-			loadAsset(HEAD_ASSETS.output, onFileProgress)
-		])
-			.then(([dense, layerNorm, output]) => ({
-				denseWeight: readFloatTensor(dense, 'linear.weight', [HIDDEN_SIZE, HIDDEN_SIZE]),
-				layerNormWeight: readFloatTensor(layerNorm, 'norm.weight', [HIDDEN_SIZE]),
-				layerNormBias: readFloatTensor(layerNorm, 'norm.bias', [HIDDEN_SIZE]),
-				outputWeight: readFloatTensor(output, 'linear.weight', [1, HIDDEN_SIZE]),
-				outputBias: readFloatTensor(output, 'linear.bias', [1])[0]
-			}))
-			.catch((error) => {
-				headWeightsPromise = undefined;
-				throw error;
-			});
-	}
+	const cached = headWeightsPromises.get(variant.id);
+	if (cached) return cached;
 
-	return headWeightsPromise;
+	const size = variant.hiddenSize;
+	const promise = Promise.all([
+		loadAsset(variant, 'dense', onFileProgress),
+		loadAsset(variant, 'layerNorm', onFileProgress),
+		loadAsset(variant, 'output', onFileProgress)
+	])
+		.then(([dense, layerNorm, output]) => ({
+			hiddenSize: size,
+			denseWeight: readFloatTensor(dense, 'linear.weight', [size, size]),
+			layerNormWeight: readFloatTensor(layerNorm, 'norm.weight', [size]),
+			layerNormBias: readFloatTensor(layerNorm, 'norm.bias', [size]),
+			outputWeight: readFloatTensor(output, 'linear.weight', [1, size]),
+			outputBias: readFloatTensor(output, 'linear.bias', [1])[0]
+		}))
+		.catch((error) => {
+			headWeightsPromises.delete(variant.id);
+			throw error;
+		});
+
+	headWeightsPromises.set(variant.id, promise);
+	return promise;
 }
 
 function erf(value: number): number {
@@ -191,12 +196,14 @@ export function scoreEttinHiddenStates(
 	dimensions: number[],
 	weights: EttinHeadWeights
 ): number[] {
-	if (dimensions.length !== 3 || dimensions[2] !== HIDDEN_SIZE) {
+	const hiddenSize = weights.hiddenSize;
+
+	if (dimensions.length !== 3 || dimensions[2] !== hiddenSize) {
 		throw new Error(`Unexpected Ettin output dimensions: ${dimensions.join('x')}`);
 	}
 
 	const [batchSize, sequenceLength] = dimensions;
-	const expectedLength = batchSize * sequenceLength * HIDDEN_SIZE;
+	const expectedLength = batchSize * sequenceLength * hiddenSize;
 
 	if (hiddenStates.length !== expectedLength) {
 		throw new Error('Ettin output length does not match its dimensions');
@@ -205,14 +212,14 @@ export function scoreEttinHiddenStates(
 	const scores: number[] = [];
 
 	for (let batch = 0; batch < batchSize; batch += 1) {
-		const clsOffset = batch * sequenceLength * HIDDEN_SIZE;
-		const dense = new Float32Array(HIDDEN_SIZE);
+		const clsOffset = batch * sequenceLength * hiddenSize;
+		const dense = new Float32Array(hiddenSize);
 
-		for (let output = 0; output < HIDDEN_SIZE; output += 1) {
-			const weightOffset = output * HIDDEN_SIZE;
+		for (let output = 0; output < hiddenSize; output += 1) {
+			const weightOffset = output * hiddenSize;
 			let value = 0;
 
-			for (let input = 0; input < HIDDEN_SIZE; input += 1) {
+			for (let input = 0; input < hiddenSize; input += 1) {
 				value += hiddenStates[clsOffset + input] * weights.denseWeight[weightOffset + input];
 			}
 
@@ -225,7 +232,7 @@ export function scoreEttinHiddenStates(
 			mean += value;
 		}
 
-		mean /= HIDDEN_SIZE;
+		mean /= hiddenSize;
 
 		let variance = 0;
 
@@ -234,11 +241,11 @@ export function scoreEttinHiddenStates(
 			variance += difference * difference;
 		}
 
-		variance /= HIDDEN_SIZE;
+		variance /= hiddenSize;
 		const denominator = Math.sqrt(variance + LAYER_NORM_EPSILON);
 		let score = weights.outputBias;
 
-		for (let index = 0; index < HIDDEN_SIZE; index += 1) {
+		for (let index = 0; index < hiddenSize; index += 1) {
 			const normalized =
 				((dense[index] - mean) / denominator) * weights.layerNormWeight[index] +
 				weights.layerNormBias[index];
