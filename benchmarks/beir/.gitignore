@@ -12,5 +12,7 @@ datasets/mmlongbench-*/
 datasets/.mmlongbench-source/
 datasets/trec-covid*
 datasets/webis-touche2020*
+datasets/t2rag-*/
+datasets/.t2ragbench-source/
 # Corpora built from private documents (private_corpus.py); never commit them
 datasets/private-*/
