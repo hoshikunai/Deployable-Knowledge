@@ -25,6 +25,8 @@ type Runtime = {
 	llama: Llama;
 	model: LlamaModel;
 	context: LlamaEmbeddingContext;
+	// The context adds a start and end token and rejects input that fills it.
+	maxTokens: number;
 };
 
 function catalogModel(fileName: string): LocalEmbeddingModel {
@@ -57,10 +59,8 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 		device: EmbeddingDevice
 	): Promise<Float32Array[]> {
 		return this.serialize(async () => {
-			const { model, context } = await this.load(fileName, device);
+			const { model, context, maxTokens } = await this.load(fileName, device);
 			const prefix = catalogModel(fileName).prefixes[task];
-			// The context adds a start and end token and rejects input that fills it.
-			const maxTokens = model.trainContextSize - 3;
 			const vectors: Float32Array[] = [];
 			try {
 				for (const text of texts) {
@@ -146,12 +146,13 @@ export class LlamaCppEmbeddingProvider extends EmbeddingProvider {
 				modelPath: join(MODELS_DIR, fileName),
 				gpuLayers: device === 'gpu' ? 'max' : 'auto'
 			});
+			const contextSize = catalogModel(fileName).contextSize ?? model.trainContextSize;
 			const context = await model.createEmbeddingContext({
-				contextSize: model.trainContextSize,
-				batchSize: model.trainContextSize,
+				contextSize,
+				batchSize: contextSize,
 				threads: INFERENCE_THREADS
 			});
-			return { fileName, device, llama, model, context };
+			return { fileName, device, llama, model, context, maxTokens: contextSize - 3 };
 		} catch (error) {
 			await llama.dispose();
 			throw error;

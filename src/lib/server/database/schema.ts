@@ -10,6 +10,7 @@ import {
 	uniqueIndex
 } from 'drizzle-orm/sqlite-core';
 import {
+	APP_STATE_EMBEDDING_MODEL_COLUMN_DEFAULT,
 	CHAT_MODES,
 	CUSTOM_PROVIDER_TYPES,
 	DEFAULT_ASSISTANT_CONFIG,
@@ -35,7 +36,9 @@ export const appState = sqliteTable('app_state', {
 	embeddingProvider: text('embedding_provider')
 		.notNull()
 		.default(DEFAULT_EMBEDDING_SETTINGS.provider),
-	embeddingModel: text('embedding_model').notNull().default(DEFAULT_EMBEDDING_SETTINGS.model),
+	embeddingModel: text('embedding_model')
+		.notNull()
+		.default(APP_STATE_EMBEDDING_MODEL_COLUMN_DEFAULT),
 	embeddingDevice: text('embedding_device', { enum: EMBEDDING_DEVICES })
 		.notNull()
 		.default(DEFAULT_EMBEDDING_SETTINGS.device),

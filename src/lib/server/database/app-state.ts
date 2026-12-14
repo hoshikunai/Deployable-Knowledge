@@ -8,9 +8,21 @@ import {
 } from '#lib/constants';
 import type { ChatPreferences, EmbeddingSettings, ThemeSettings } from '#lib/types';
 import { db } from '#lib/server/database/database';
-import { appState } from '#lib/server/database/schema';
+import { appState, type NewAppState } from '#lib/server/database/schema';
 
 const APP_STATE_ID = 'app';
+
+// Only applies when the row is first created. The embedding column default in the schema is kept
+// for compatibility, so a new row takes its embedding settings from the app defaults instead.
+function newAppStateRow(values: Omit<NewAppState, 'id'>): NewAppState {
+	return {
+		id: APP_STATE_ID,
+		embeddingProvider: DEFAULT_EMBEDDING_SETTINGS.provider,
+		embeddingModel: DEFAULT_EMBEDDING_SETTINGS.model,
+		embeddingDevice: DEFAULT_EMBEDDING_SETTINGS.device,
+		...values
+	};
+}
 
 export async function getActiveProfileId(): Promise<string | null> {
 	const state = await db.select().from(appState).where(eq(appState.id, APP_STATE_ID)).get();
@@ -20,7 +32,7 @@ export async function getActiveProfileId(): Promise<string | null> {
 export async function setActiveProfileId(activeProfileId: string | null): Promise<void> {
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, activeProfileId })
+		.values(newAppStateRow({ activeProfileId }))
 		.onConflictDoUpdate({ target: appState.id, set: { activeProfileId } });
 }
 
@@ -39,7 +51,7 @@ export async function getActiveLayoutId(): Promise<string | null> {
 export async function setActiveLayoutId(activeLayoutId: string | null): Promise<void> {
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, activeLayoutId })
+		.values(newAppStateRow({ activeLayoutId }))
 		.onConflictDoUpdate({ target: appState.id, set: { activeLayoutId } });
 }
 
@@ -54,7 +66,7 @@ export async function getThemeSettings(): Promise<ThemeSettings> {
 export async function setThemeSettings({ color, mode }: ThemeSettings): Promise<ThemeSettings> {
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, themeColor: color, themeMode: mode })
+		.values(newAppStateRow({ themeColor: color, themeMode: mode }))
 		.onConflictDoUpdate({
 			target: appState.id,
 			set: { themeColor: color, themeMode: mode }
@@ -77,7 +89,7 @@ export async function setChatPreferences({
 	const values = { chatMode: mode, chatToolsEnabled: toolsEnabled };
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, ...values })
+		.values(newAppStateRow(values))
 		.onConflictDoUpdate({ target: appState.id, set: values });
 	return { mode, toolsEnabled };
 }
@@ -99,7 +111,7 @@ export async function setEmbeddingSettings(settings: EmbeddingSettings): Promise
 	};
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, ...values })
+		.values(newAppStateRow(values))
 		.onConflictDoUpdate({ target: appState.id, set: values });
 }
 
@@ -111,7 +123,7 @@ export async function getVulkanDevice(): Promise<number | null> {
 export async function setVulkanDevice(vulkanDevice: number | null): Promise<void> {
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, vulkanDevice })
+		.values(newAppStateRow({ vulkanDevice }))
 		.onConflictDoUpdate({ target: appState.id, set: { vulkanDevice } });
 }
 
@@ -124,7 +136,7 @@ export async function completeSetup(): Promise<void> {
 	const setupCompletedAt = new Date();
 	await db
 		.insert(appState)
-		.values({ id: APP_STATE_ID, setupCompletedAt })
+		.values(newAppStateRow({ setupCompletedAt }))
 		.onConflictDoUpdate({ target: appState.id, set: { setupCompletedAt } });
 }
 
