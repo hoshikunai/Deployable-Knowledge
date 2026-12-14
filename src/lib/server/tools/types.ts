@@ -1,4 +1,5 @@
 import type { RagRetrievalMode } from '../rag/search/retrieve-rag-context';
+import type { HybridRanking } from '#lib/constants';
 import type { AgentGoal, ApiAgentTool, Skill } from '#lib/types';
 import type { CitationSelector } from './citations';
 
@@ -8,6 +9,7 @@ export type ToolExecutionContext = {
 	documentIds?: string[];
 	includeLocalOnly?: boolean;
 	retrievalMode?: RagRetrievalMode;
+	hybridRanking?: HybridRanking;
 	ragTopK?: number;
 	maxSearchTopK?: number;
 	timeZone?: string;

@@ -15,6 +15,7 @@ listed in `src/lib/constants/api-endpoints.ts`.
 | `/providers`         | Local models and the API providers you add                    |
 | `/local-models`      | Download and delete local chat models                         |
 | `/embedding`         | The embedding model                                           |
+| `/rerankers`         | Optional Hybrid cross-encoders: status and download           |
 | `/tools`             | The list of agent tools                                       |
 | `/workspace-layouts` | Layout tabs                                                   |
 | `/theme`             | Light, dark and color theme                                   |

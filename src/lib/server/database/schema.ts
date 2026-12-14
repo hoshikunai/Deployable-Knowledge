@@ -23,7 +23,9 @@ import {
 	SKILL_NAME_MAX_LENGTH,
 	SYNCED_FILE_STATES,
 	THEME_COLORS,
-	THEME_MODES
+	THEME_MODES,
+	type RetrievalSettings,
+	type StoredRetrievalMode
 } from '#lib/constants';
 import type { WorkspaceLayoutSnapshot } from '#lib/types/workspace';
 
@@ -203,9 +205,8 @@ export const profiles = sqliteTable(
 		reasoningBudget: integer('reasoning_budget')
 			.notNull()
 			.default(DEFAULT_ASSISTANT_CONFIG.reasoningBudget),
-		retrievalMode: text('retrieval_mode', {
-			enum: ['semantic', 'bm25', 'hybrid']
-		})
+		retrievalMode: text('retrieval_mode')
+			.$type<StoredRetrievalMode>()
 			.notNull()
 			.default(DEFAULT_ASSISTANT_CONFIG.retrievalMode),
 		ragTopK: integer('rag_top_k').notNull().default(DEFAULT_ASSISTANT_CONFIG.ragTopK),
@@ -401,8 +402,10 @@ export type SyncedFile = typeof syncedFiles.$inferSelect;
 export type NewSyncedFile = typeof syncedFiles.$inferInsert;
 export type SyncedFileState = (typeof SYNCED_FILE_STATES)[number];
 
-export type AssistantProfile = typeof profiles.$inferSelect;
+export type AssistantProfileRow = typeof profiles.$inferSelect;
 export type NewAssistantProfile = typeof profiles.$inferInsert;
+// The profile as the app sees it: `retrieval_mode` decoded into the mode and its Hybrid ranking.
+export type AssistantProfile = Omit<AssistantProfileRow, 'retrievalMode'> & RetrievalSettings;
 
 // Helper types
 export type AssistantProfileValues = Pick<
@@ -414,6 +417,7 @@ export type AssistantProfileValues = Pick<
 	| 'topK'
 	| 'reasoningBudget'
 	| 'retrievalMode'
+	| 'hybridRanking'
 	| 'ragTopK'
 	| 'agentMaxTurns'
 	| 'gpuMode'

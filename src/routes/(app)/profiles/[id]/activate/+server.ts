@@ -1,13 +1,12 @@
 import { error } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
 
-import { db } from '#lib/server/database/database';
 import { setActiveProfileId } from '#lib/server/database/app-state';
-import { profiles, type AssistantProfileActivationResponse } from '#lib/server/database/schema';
+import type { AssistantProfileActivationResponse } from '#lib/server/database/schema';
+import { ProfilesRepository } from '#lib/server/repositories';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ params }) => {
-	const profile = await db.select().from(profiles).where(eq(profiles.id, params.id)).get();
+	const profile = await ProfilesRepository.find(params.id);
 
 	if (!profile) {
 		throw error(404, 'Profile not found');

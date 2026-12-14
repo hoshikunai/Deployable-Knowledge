@@ -5,7 +5,6 @@ import {
 	LOCAL_MODEL_PROVIDER_ID,
 	NEW_CHAT_TITLE
 } from '#lib/constants';
-import { RetrievalMode } from '#lib/enums';
 import type {
 	AgentProgressEvent,
 	ApiChatMessageRequest,
@@ -91,9 +90,8 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	);
 	const skillCatalog = toolNames.includes('use_skill') ? invocableSkills : [];
 
-	const retrievalMode =
-		Object.values(RetrievalMode).find((mode) => mode === profile?.retrievalMode) ??
-		DEFAULT_ASSISTANT_CONFIG.retrievalMode;
+	const retrievalMode = profile?.retrievalMode ?? DEFAULT_ASSISTANT_CONFIG.retrievalMode;
+	const hybridRanking = profile?.hybridRanking ?? DEFAULT_ASSISTANT_CONFIG.hybridRanking;
 
 	const abortController = new AbortController();
 	const options: ProviderChatOptions = {
@@ -120,6 +118,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
 	});
 	const toolContext: ToolExecutionContext = {
 		retrievalMode,
+		hybridRanking,
 		includeLocalOnly,
 		skills: skillCatalog,
 		citations,

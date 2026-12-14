@@ -1,5 +1,6 @@
 import { DEFAULT_ASSISTANT_CONFIG } from '#lib/constants';
 import { createLogger } from '#lib/server/logging';
+import { getActiveProfile } from '#lib/server/profiles/active-profile';
 import { readObject, toolRegistry } from '#lib/server/tools';
 import type { RequestHandler } from './$types';
 
@@ -21,21 +22,24 @@ export const GET: RequestHandler = async ({ url }) => {
 		return Response.json({ bm25: [], semantic: [], hybrid: [] });
 	}
 
+	const profile = await getActiveProfile();
+	const hybridRanking = profile?.hybridRanking ?? DEFAULT_ASSISTANT_CONFIG.hybridRanking;
 	const started = Date.now();
 	const result = await toolRegistry.execute(
 		'search',
 		{ query, top_k: topK, searchType: 'all' },
-		{ documentIds: docs, includeLocalOnly: true, maxSearchTopK: 100 }
+		{ documentIds: docs, hybridRanking, includeLocalOnly: true, maxSearchTopK: 100 }
 	);
 
 	if (result.isError) {
-		log.error('Search failed', { searchMode: 'all' });
+		log.error('Search failed', { hybridRanking, searchMode: 'all' });
 		return Response.json(JSON.parse(result.content), { status: 400 });
 	}
 
 	const { hybrid } = readObject(result.data);
 	log.info('Search completed', {
 		durationMs: Date.now() - started,
+		hybridRanking,
 		resultCount: Array.isArray(hybrid) ? hybrid.length : 0,
 		searchMode: 'all'
 	});

@@ -2,13 +2,14 @@ import type {
 	ApiDocumentIngestProgress,
 	ApiLocalModelDownloadRequest,
 	ApiModelDownloadEvent,
+	ApiRerankerInstallRequest,
 	ApiSetupInstallRequest
 } from '#lib/types';
 import { apiStream, formatBytes, parseNdjsonStream } from '#lib/utils';
 
 export async function streamModelDownload(
 	endpoint: string,
-	body: ApiLocalModelDownloadRequest | ApiSetupInstallRequest,
+	body: ApiLocalModelDownloadRequest | ApiRerankerInstallRequest | ApiSetupInstallRequest,
 	label: string,
 	onProgress?: (progress: ApiDocumentIngestProgress) => void,
 	signal?: AbortSignal

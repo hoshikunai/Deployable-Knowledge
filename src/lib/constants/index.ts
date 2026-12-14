@@ -13,6 +13,7 @@ export * from './ndjson';
 export * from './prompt-template-presets';
 export * from './providers';
 export * from './reasoning-presets';
+export * from './retrieval';
 export * from './setup';
 export * from './skills';
 export * from './theme-defaults';

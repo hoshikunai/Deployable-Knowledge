@@ -13,6 +13,7 @@ export { NotebooksService } from './notebooks.service';
 export { ProfilesService } from './profiles.service';
 export { PromptTemplatesService } from './prompt-templates.service';
 export { ProvidersService } from './providers.service';
+export { RerankersService } from './rerankers.service';
 export { SearchService } from './search.service';
 export { SetupService } from './setup.service';
 export { SkillsService } from './skills.service';

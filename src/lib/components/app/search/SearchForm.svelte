@@ -3,9 +3,11 @@
 	import { Button } from '#lib/components/ui/button';
 	import * as ButtonGroup from '#lib/components/ui/button-group';
 	import { Input } from '#lib/components/ui/input';
+	import { HYBRID_RANKING_LABELS, type HybridRanking } from '#lib/constants';
 	import { RetrievalMode } from '#lib/enums';
 
 	interface Props {
+		hybridRanking: HybridRanking;
 		loading?: boolean;
 		onSubmit: () => Promise<void> | void;
 		query: string;
@@ -14,6 +16,7 @@
 	}
 
 	let {
+		hybridRanking,
 		loading = false,
 		onSubmit,
 		query = $bindable(),
@@ -21,11 +24,14 @@
 		retrievalMode = $bindable()
 	}: Props = $props();
 
-	const modes = [
+	const modes = $derived([
 		{ value: RetrievalMode.SEMANTIC, label: 'Semantic' },
 		{ value: RetrievalMode.BM25, label: 'Lexical' },
-		{ value: RetrievalMode.HYBRID, label: 'Hybrid' }
-	];
+		{
+			value: RetrievalMode.HYBRID,
+			label: `Hybrid · ${HYBRID_RANKING_LABELS[hybridRanking].shortName}`
+		}
+	]);
 </script>
 
 <form

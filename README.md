@@ -9,8 +9,9 @@ web version and a packaged desktop app, and it is single-user, so there is no lo
 
 ### Supported file types
 
-Whatever you add gets chunked, embedded with `nomic-ai/nomic-embed-text-v1.5`, and searched the
-same way, no matter what it started as.
+Whatever you add gets chunked, embedded with `google/embeddinggemma-2` (or
+`nomic-ai/nomic-embed-text-v1.5`, if you pick it in Settings), and searched the same way, no matter
+what it started as.
 
 - PDF (`.pdf`): text extraction, with OCR for pages that need it
 - Word and PowerPoint (`.docx`, `.pptx`): converted to PDF, then read as PDF
@@ -73,9 +74,10 @@ npm run dev
 ```
 
 `npm run dev` syncs the local SQLite schema before Vite starts. The first time you open the app it
-shows a setup page that downloads the OCR data, Whisper and its speaker model, the search reranker,
-and the embedding model, then offers a local chat model. Skipped components download the first
-time they are needed.
+shows a setup page that downloads the OCR data, Whisper and its speaker model, and the embedding
+model, then offers a local chat model. Skipped components download the first time they are needed.
+Hybrid search ranks with reciprocal rank fusion by default; an optional cross-encoder downloads
+when you pick it in Settings.
 More chat models can be downloaded later from settings.
 
 ### Desktop app
@@ -118,7 +120,7 @@ through whatever you touched.
 | Desktop             | Electron, adapter-node                                    |
 | UI                  | Tailwind CSS 4, shadcn-svelte primitives, bits-ui, Lucide |
 | Database            | SQLite/libSQL with Drizzle ORM                            |
-| Retrieval           | llama.cpp embeddings, SQLite FTS5 BM25, reranked hybrid   |
+| Retrieval           | llama.cpp embeddings, SQLite FTS5 BM25, RRF hybrid        |
 | Document processing | pdf-parse, Tesseract.js, Sharp, LibreOffice               |
 | Audio               | FFmpeg, Whisper, WeSpeaker                                |
 | Model providers     | llama.cpp, OpenAI and Anthropic APIs                      |

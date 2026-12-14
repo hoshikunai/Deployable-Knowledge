@@ -81,6 +81,10 @@ These instructions apply to the entire repository. Preserve them when adding or 
   several files gets its own subfolder, as `llamacpp/` does.
 - The model picker in the chat box (`ChatModelMenu`) sets both the model and the reasoning effort.
   Keep the two in that one menu rather than adding another chat control.
+- Hybrid search ranks with reciprocal rank fusion unless the profile picks a cross-encoder. The
+  choice is stored in `profiles.retrieval_mode` (`hybrid` or `hybrid:<cross-encoder id>`) and
+  decoded by `ProfilesRepository`; the rest of the app sees `retrievalMode` and `hybridRanking`.
+  Embedding models and cross-encoders are added through the catalogs in `src/lib/constants/`.
 - Keep HTTP endpoint paths in `src/lib/constants/api-endpoints.ts` and browser I/O in services.
 - Keep reusable application rules aligned with `src/lib/components/app/SKILL.md`.
 

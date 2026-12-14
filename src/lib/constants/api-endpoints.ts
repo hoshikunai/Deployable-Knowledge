@@ -117,6 +117,8 @@ export const API_EMBEDDING = {
 	localModel: (fileName: string) => `/embedding/local-models/${segment(fileName)}`
 };
 
+export const API_RERANKERS = '/rerankers';
+
 export const API_SEARCH = '/search';
 
 export const API_SETUP = {

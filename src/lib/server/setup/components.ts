@@ -8,7 +8,6 @@ import { localEmbeddingProvider } from '#lib/server/embeddings/registry';
 import { installOcrData, isOcrDataInstalled } from '#lib/server/rag/chunk/ocr-data';
 import { refreshStaleEmbeddings } from '#lib/server/rag/embedding';
 import { getActiveEmbedding, isEmbeddingModelInstalled } from '#lib/server/rag/embedding-model';
-import { getActiveCrossEncoder } from '#lib/server/rag/search/cross-encoders/registry';
 import {
 	installTranscriptionModel,
 	isTranscriptionModelInstalled
@@ -33,10 +32,6 @@ const INSTALLERS: Record<SetupComponentId, SetupInstaller> = {
 	transcription: {
 		isInstalled: isTranscriptionModelInstalled,
 		install: installTranscriptionModel
-	},
-	reranker: {
-		isInstalled: () => getActiveCrossEncoder().isInstalled(),
-		install: (onProgress) => getActiveCrossEncoder().prepare(onProgress)
 	},
 	embedding: { isInstalled: isEmbeddingModelInstalled, install: installEmbeddingModel }
 };

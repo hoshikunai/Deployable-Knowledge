@@ -105,7 +105,14 @@
 	contentLabel="Search context"
 >
 	<div class="grid min-h-full grid-rows-[auto_1fr] gap-3">
-		<SearchForm bind:query bind:ragTopK bind:retrievalMode {loading} onSubmit={runSearch} />
+		<SearchForm
+			bind:query
+			bind:ragTopK
+			bind:retrievalMode
+			hybridRanking={settingsStore.config.hybridRanking}
+			{loading}
+			onSubmit={runSearch}
+		/>
 		<ScrollArea class="min-h-0" scrollbarYClasses="hidden" aria-live="polite">
 			<div class="grid content-start gap-2">
 				{#if error}

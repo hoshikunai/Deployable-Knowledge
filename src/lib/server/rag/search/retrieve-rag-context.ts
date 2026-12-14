@@ -3,7 +3,12 @@ import { searchHybrid } from './hybrid-search';
 import { searchBm25 } from './bm25-search';
 import { getChunkPositions, type ChunkPosition } from './chunk-positions';
 import type { ScoredSearchMatch, SearchChunkType, SearchMatchBase } from './search-shared';
-import { DEFAULT_ASSISTANT_CONFIG, RAG_CHUNK_CHARACTER_LIMIT } from '#lib/constants';
+import {
+	DEFAULT_ASSISTANT_CONFIG,
+	HYBRID_RANKING_RRF,
+	RAG_CHUNK_CHARACTER_LIMIT,
+	type HybridRanking
+} from '#lib/constants';
 import { RetrievalMode } from '#lib/enums';
 import { compactText } from '#lib/server/utils/values';
 import type { DocumentSource } from '#lib/types';
@@ -25,10 +30,17 @@ const SEMANTIC_CONFIDENCE_THRESHOLDS: Record<SearchConfidence, number> = {
 	medium: 0.55,
 	high: 0.7
 };
-const HYBRID_CONFIDENCE_THRESHOLDS: Record<SearchConfidence, number> = {
+// Cross-encoder relevance, a sigmoid of the model's logit.
+const CROSS_ENCODER_CONFIDENCE_THRESHOLDS: Record<SearchConfidence, number> = {
 	low: 0,
 	medium: 0.2,
 	high: 0.5
+};
+// Normalized RRF: 0.5 is first in a single list; about 0.75 and up means both lists found the chunk.
+const RRF_CONFIDENCE_THRESHOLDS: Record<SearchConfidence, number> = {
+	low: 0,
+	medium: 0.45,
+	high: 0.7
 };
 const BM25_RELATIVE_CONFIDENCE_THRESHOLDS: Record<SearchConfidence, number> = {
 	low: 0,
@@ -41,9 +53,19 @@ const BM25_ABSOLUTE_CONFIDENCE_MINIMUMS: Record<SearchConfidence, number> = {
 	high: 1.5
 };
 
+function confidenceThresholds(
+	mode: RagRetrievalMode,
+	hybridRanking: HybridRanking
+): Record<SearchConfidence, number> {
+	if (mode !== RetrievalMode.HYBRID) return SEMANTIC_CONFIDENCE_THRESHOLDS;
+	if (hybridRanking === HYBRID_RANKING_RRF) return RRF_CONFIDENCE_THRESHOLDS;
+	return CROSS_ENCODER_CONFIDENCE_THRESHOLDS;
+}
+
 function filterByConfidence(
 	matches: ScoredSearchMatch[],
 	mode: RagRetrievalMode,
+	hybridRanking: HybridRanking,
 	confidence: SearchConfidence | undefined
 ): ScoredSearchMatch[] {
 	if (!confidence || confidence === 'low' || matches.length === 0) return matches;
@@ -57,9 +79,8 @@ function filterByConfidence(
 		return matches.filter(({ score }) => score >= threshold);
 	}
 
-	const thresholds =
-		mode === RetrievalMode.HYBRID ? HYBRID_CONFIDENCE_THRESHOLDS : SEMANTIC_CONFIDENCE_THRESHOLDS;
-	return matches.filter(({ score }) => score >= thresholds[confidence]);
+	const threshold = confidenceThresholds(mode, hybridRanking)[confidence];
+	return matches.filter(({ score }) => score >= threshold);
 }
 
 function describeChunkLocation(
@@ -121,6 +142,7 @@ export async function retrieveRagContext({
 	chunkTypes = ['TEXT', 'TABLE', 'IMAGE'],
 	topK = DEFAULT_ASSISTANT_CONFIG.ragTopK,
 	mode = DEFAULT_RETRIEVAL_MODE,
+	hybridRanking = DEFAULT_ASSISTANT_CONFIG.hybridRanking,
 	confidence,
 	includeLocalOnly
 }: {
@@ -129,6 +151,7 @@ export async function retrieveRagContext({
 	chunkTypes?: SearchChunkType[];
 	topK?: number;
 	mode?: RagRetrievalMode;
+	hybridRanking?: HybridRanking;
 	confidence?: SearchConfidence;
 	includeLocalOnly?: boolean;
 }): Promise<RagContextResult> {
@@ -144,14 +167,17 @@ export async function retrieveRagContext({
 	if (mode === RetrievalMode.BM25) {
 		scored = (await searchBm25(searchOptions)).results;
 	} else if (mode === RetrievalMode.HYBRID) {
-		scored = (await searchHybrid(searchOptions)).results;
+		scored = (await searchHybrid({ ...searchOptions, hybridRanking })).results;
 	} else {
 		scored = (await searchSemantic(searchOptions)).results;
 	}
 
-	const matches: SearchMatchBase[] = filterByConfidence(scored, mode, confidence).map(
-		({ score: _score, ...match }) => match
-	);
+	const matches: SearchMatchBase[] = filterByConfidence(
+		scored,
+		mode,
+		hybridRanking,
+		confidence
+	).map(({ score: _score, ...match }) => match);
 
 	const positions = await getChunkPositions(matches);
 

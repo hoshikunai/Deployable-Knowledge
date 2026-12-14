@@ -37,8 +37,10 @@ flowchart TD
     S2 --> S3["Rank by closest meaning"]
 
     M -->|"Hybrid"| H1["Run Lexical and Semantic"]
-    H1 --> H2["Merge and drop duplicates"]
-    H2 --> H3["Reranker scores each chunk"]
+    H1 --> H2{"Hybrid ranking"}
+    H2 -->|"default"| H3["Reciprocal rank fusion<br/>combines the two rankings"]
+    H2 -->|"if chosen"| H4["Cross-encoder scores each chunk"]
+    H4 --> Out
 
     L3 --> Out["Top results"]
     S3 --> Out

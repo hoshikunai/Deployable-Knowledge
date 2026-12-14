@@ -1,12 +1,19 @@
+import { HYBRID_RANKING_RRF, type HybridRanking } from '#lib/constants';
 import { searchSemantic } from './semantic-search';
 import { searchBm25 } from './bm25-search';
+import { findCrossEncoder } from './cross-encoders/registry';
 import { rerankCandidates } from './cross-rerank';
+import { fuseRankings } from './rrf-fusion';
 import {
 	type ScoredSearchMatch,
 	type SearchMatchBase,
 	type SearchOptionsBase,
 	type SearchResult
 } from './search-shared';
+
+type HybridSearchOptions = SearchOptionsBase & {
+	hybridRanking: HybridRanking;
+};
 
 type SearchMethodResults = {
 	query: string;
@@ -20,7 +27,28 @@ function withoutScore(match: ScoredSearchMatch): SearchMatchBase {
 	return chunk;
 }
 
-async function collectMethodResults(options: SearchOptionsBase): Promise<{
+async function rerankWithCrossEncoder(
+	query: string,
+	candidates: SearchMatchBase[],
+	hybridRanking: Exclude<HybridRanking, typeof HYBRID_RANKING_RRF>
+): Promise<ScoredSearchMatch[]> {
+	const byChunkId = new Map<string, SearchMatchBase>();
+	for (const match of candidates) {
+		if (!byChunkId.has(match.chunkId)) byChunkId.set(match.chunkId, match);
+	}
+
+	const ranked = await rerankCandidates(
+		query,
+		[...byChunkId.values()].map(({ chunkId, content }) => ({ chunkId, content })),
+		findCrossEncoder(hybridRanking)
+	);
+	return ranked.flatMap(({ chunkId, relevance }) => {
+		const match = byChunkId.get(chunkId);
+		return match ? [{ ...match, score: relevance }] : [];
+	});
+}
+
+async function collectMethodResults({ hybridRanking, ...options }: HybridSearchOptions): Promise<{
 	query: string;
 	semantic: SearchMatchBase[];
 	bm25: SearchMatchBase[];
@@ -44,38 +72,21 @@ async function collectMethodResults(options: SearchOptionsBase): Promise<{
 	]);
 	const semantic = semanticSearch.results.map(withoutScore);
 	const bm25 = bm25Search.results.map(withoutScore);
-	const byChunkId = new Map<string, SearchMatchBase>();
 
-	for (const match of [...semantic, ...bm25]) {
-		if (!byChunkId.has(match.chunkId)) {
-			byChunkId.set(match.chunkId, match);
-		}
-	}
-
-	const rankedCandidates = await rerankCandidates(
-		query,
-		[...byChunkId.values()].map((match) => ({
-			chunkId: match.chunkId,
-			content: match.content
-		}))
-	);
-	const hybridScored: ScoredSearchMatch[] = [];
-
-	for (const candidate of rankedCandidates) {
-		const match = byChunkId.get(candidate.chunkId);
-		if (match) hybridScored.push({ ...match, score: candidate.relevance });
-		if (hybridScored.length === topK) break;
-	}
+	const hybridScored =
+		hybridRanking === HYBRID_RANKING_RRF
+			? fuseRankings(semantic, bm25)
+			: await rerankWithCrossEncoder(query, [...semantic, ...bm25], hybridRanking);
 
 	return {
 		query,
 		semantic: semantic.slice(0, topK),
 		bm25: bm25.slice(0, topK),
-		hybridScored
+		hybridScored: hybridScored.slice(0, topK)
 	};
 }
 
-export async function searchAllMethods(options: SearchOptionsBase): Promise<SearchMethodResults> {
+export async function searchAllMethods(options: HybridSearchOptions): Promise<SearchMethodResults> {
 	const search = await collectMethodResults(options);
 	return {
 		query: search.query,
@@ -86,7 +97,7 @@ export async function searchAllMethods(options: SearchOptionsBase): Promise<Sear
 }
 
 export async function searchHybrid(
-	options: SearchOptionsBase
+	options: HybridSearchOptions
 ): Promise<SearchResult<ScoredSearchMatch>> {
 	const search = await collectMethodResults(options);
 	return {

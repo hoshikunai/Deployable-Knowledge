@@ -5,7 +5,6 @@ import {
 	reasoningEffortForBudget,
 	type ReasoningEffort
 } from '#lib/constants';
-import { RetrievalMode } from '#lib/enums';
 import {
 	ProfilesService,
 	PromptTemplatesService,
@@ -246,7 +245,8 @@ class SettingsStore {
 			temperature: profile.temperature,
 			topK: profile.topK,
 			reasoningBudget: REASONING_PRESETS[reasoningEffortForBudget(profile.reasoningBudget)].budget,
-			retrievalMode: profile.retrievalMode as RetrievalMode,
+			retrievalMode: profile.retrievalMode,
+			hybridRanking: profile.hybridRanking,
 			ragTopK: profile.ragTopK,
 			agentMaxTurns: profile.agentMaxTurns,
 			gpuMode: profile.gpuMode ?? 'auto',
@@ -257,11 +257,7 @@ class SettingsStore {
 	}
 
 	private profileValues(): AssistantProfileValues {
-		return {
-			...this._config,
-			retrievalMode: this._config.retrievalMode,
-			persona: this._config.persona
-		};
+		return { ...this._config };
 	}
 }
 

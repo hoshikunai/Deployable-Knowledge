@@ -66,7 +66,7 @@ export const searchTool: AgentTool<SearchToolData> = {
 					type: 'string',
 					enum: ['semantic', 'bm25', 'hybrid'],
 					description:
-						"Retrieval method. 'semantic': embedding similarity search — matches by meaning even when wording differs; best for conceptual questions, paraphrases, and descriptions. 'bm25': exact keyword full-text matching — best for proper names, acronyms, codes, IDs, error strings, and exact phrases that must appear literally. 'hybrid': runs both and reranks the merged results; the best default when unsure. Omit to use the user's configured method."
+						"Retrieval method. 'semantic': embedding similarity search — matches by meaning even when wording differs; best for conceptual questions, paraphrases, and descriptions. 'bm25': exact keyword full-text matching — best for proper names, acronyms, codes, IDs, error strings, and exact phrases that must appear literally. 'hybrid': runs both and combines their rankings; the best default when unsure. Omit to use the user's configured method."
 				},
 				top_k: {
 					type: 'integer',
@@ -110,13 +110,14 @@ export const searchTool: AgentTool<SearchToolData> = {
 		);
 		const documentIds = context.documentIds;
 		const includeLocalOnly = context.includeLocalOnly === true;
+		const hybridRanking = context.hybridRanking ?? DEFAULT_ASSISTANT_CONFIG.hybridRanking;
 		const confidence = SEARCH_CONFIDENCE_LEVELS.includes(args.confidence as SearchConfidence)
 			? (args.confidence as SearchConfidence)
 			: undefined;
 
 		if (mode === 'all') {
 			return createToolResult(
-				await searchAllMethods({ query, topK, documentIds, includeLocalOnly })
+				await searchAllMethods({ query, topK, documentIds, includeLocalOnly, hybridRanking })
 			);
 		}
 
@@ -124,6 +125,7 @@ export const searchTool: AgentTool<SearchToolData> = {
 			question: query,
 			documentIds,
 			mode,
+			hybridRanking,
 			topK,
 			confidence,
 			includeLocalOnly

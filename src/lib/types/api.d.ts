@@ -1,5 +1,6 @@
 import type { EmbeddingDevice } from '#lib/constants/embedding';
 import type { CustomProviderType } from '#lib/constants/providers';
+import type { CrossEncoderId, HybridRanking } from '#lib/constants/retrieval';
 import type { SetupComponentId } from '#lib/constants/setup';
 import type { ThemeColor, ThemeMode } from '#lib/constants/theme-defaults';
 import type { ChatContextMode, RetrievalMode } from '#lib/enums';
@@ -25,6 +26,7 @@ export interface AssistantConfig {
 	topK: number;
 	reasoningBudget: number;
 	retrievalMode: RetrievalMode;
+	hybridRanking: HybridRanking;
 	ragTopK: number;
 	agentMaxTurns: number;
 	gpuMode: LlamaGpuMode;
@@ -441,6 +443,15 @@ export type ApiModelDownloadEvent =
 	| { status: 'progress'; progress: number; loaded: number; total: number }
 	| { status: 'ready' }
 	| { status: 'error'; message: string };
+
+export interface ApiRerankerStatus {
+	id: CrossEncoderId;
+	installed: boolean;
+}
+
+export interface ApiRerankerInstallRequest {
+	id: CrossEncoderId;
+}
 
 export interface ApiSetupComponentStatus {
 	id: SetupComponentId;
