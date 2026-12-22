@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { WorkspaceWindow } from '#lib/components/app/workspace/WorkspaceWindow';
 	import * as Empty from '#lib/components/ui/empty';
@@ -7,7 +8,7 @@
 	import { documentViewerHref } from '#lib/constants';
 	import { RetrievalMode } from '#lib/enums';
 	import { SearchService } from '#lib/services';
-	import { documentsStore, notebooksStore, settingsStore } from '#lib/stores';
+	import { documentsStore, embeddingStore, notebooksStore, settingsStore } from '#lib/stores';
 	import type { ApiSearchMatch, ApiSearchResults } from '#lib/types';
 	import { describeDocumentLocation } from '#lib/utils';
 	import { notebookSourceHeading } from '#lib/utils/notebook-citations';
@@ -41,6 +42,12 @@
 	let loading = $state(false);
 	let error = $state('');
 	const activeResults = $derived(results[retrievalMode] ?? []);
+
+	const semanticIncomplete = $derived(
+		retrievalMode !== RetrievalMode.BM25 && embeddingStore.semanticIncomplete
+	);
+
+	onMount(() => void embeddingStore.trackReembed());
 
 	async function runSearch(): Promise<void> {
 		const value = query.trim();
@@ -115,6 +122,11 @@
 		/>
 		<ScrollArea class="min-h-0" scrollbarYClasses="hidden" aria-live="polite">
 			<div class="grid content-start gap-2">
+				{#if semanticIncomplete}
+					<p class="m-0 rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+						Semantic results are incomplete until re-embedding finishes.
+					</p>
+				{/if}
 				{#if error}
 					<p
 						class="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"

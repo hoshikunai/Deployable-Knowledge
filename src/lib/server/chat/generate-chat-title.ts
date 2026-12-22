@@ -21,6 +21,7 @@ export async function generateChatTitle(
 		{
 			temperature: options.temperature,
 			topK: options.topK,
+			gpuMode: options.gpuMode,
 			signal: options.signal,
 			maxTokens: TITLE_MAX_TOKENS,
 			reasoningBudget: TITLE_REASONING_BUDGET

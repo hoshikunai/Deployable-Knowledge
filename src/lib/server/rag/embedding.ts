@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { and, asc, count, eq, gt, isNull, ne, or } from 'drizzle-orm';
 import { LOCAL_MODEL_PROVIDER_ID } from '#lib/constants';
+import type { ApiReembedStatus } from '#lib/types';
 import { db } from '../database/database';
 import {
 	documentChunks,
@@ -198,6 +199,15 @@ export async function countStaleEmbeddings(
 	return total;
 }
 
+const IDLE_REEMBED: ApiReembedStatus = { running: false, completed: 0, total: 0, error: null };
+
+let reembedStatus = IDLE_REEMBED;
+
+/** Held in memory, so following a pass never queries the database. */
+export function getReembedStatus(): ApiReembedStatus {
+	return reembedStatus;
+}
+
 async function reembedStaleChunks(): Promise<void> {
 	const { provider, settings, key } = await getActiveEmbedding();
 	if (!(await provider.isInstalled(settings.model))) return;
@@ -206,10 +216,12 @@ async function reembedStaleChunks(): Promise<void> {
 	const total = await countStaleEmbeddings(key, includeLocalOnly);
 	if (total === 0) return;
 
+	reembedStatus = { ...reembedStatus, total };
 	const started = Date.now();
 	log.info('Refreshing stored embeddings', { chunks: total, model: key });
 
 	let refreshed = 0;
+	let processed = 0;
 	let lastId = '';
 	for (;;) {
 		const batch = await db
@@ -232,8 +244,17 @@ async function reembedStaleChunks(): Promise<void> {
 		const embedded = await embedTexts(
 			batch.map((chunk) => chunk.content),
 			'search_document',
-			{ localOnly: includeLocalOnly }
+			{
+				localOnly: includeLocalOnly,
+				onProgress: (current) => {
+					reembedStatus = {
+						...reembedStatus,
+						completed: Math.min(processed + current, total)
+					};
+				}
+			}
 		);
+		processed += batch.length;
 		const updated: VectorIndexRow[] = [];
 		// Rows re-ingested while this batch was embedding already have fresh vectors.
 		await db.transaction(async (tx) => {
@@ -271,12 +292,18 @@ export function refreshStaleEmbeddings(): void {
 		return;
 	}
 
+	reembedStatus = { ...IDLE_REEMBED, running: true };
 	refresh = reembedStaleChunks()
 		.catch((error) => {
 			log.error('Stored embedding refresh failed', {}, error);
+			reembedStatus = {
+				...reembedStatus,
+				error: error instanceof Error ? error.message : String(error)
+			};
 		})
 		.finally(() => {
 			refresh = null;
+			reembedStatus = { ...reembedStatus, running: false };
 			if (!refreshRequested) return;
 			refreshRequested = false;
 			refreshStaleEmbeddings();

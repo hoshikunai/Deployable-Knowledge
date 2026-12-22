@@ -16,6 +16,7 @@ import type {
 	DocumentSortMode,
 	PendingDocument
 } from '#lib/types';
+import { embeddingStore } from './embedding.svelte';
 
 const PAGE_SIZE = 50;
 const MAX_REFRESH_SIZE = 200;
@@ -302,6 +303,7 @@ class DocumentsStore {
 
 	async setLocalOnly(documentIds: string[], localOnly: boolean): Promise<void> {
 		await DocumentsService.setLocalOnly({ documentIds, localOnly });
+		if (!localOnly) void embeddingStore.trackReembed();
 		await this.refresh();
 	}
 
@@ -351,12 +353,15 @@ class DocumentsStore {
 		);
 	}
 
-	importPackage(file: File): Promise<ApiDocumentImportResult> {
+	async importPackage(file: File): Promise<ApiDocumentImportResult> {
 		const [entry] = this.enqueueDocuments('individual', [file.name]);
 		const localOnly = this._addLocalOnly;
-		return this.ingestPending(entry, (onProgress) =>
+		const result = await this.ingestPending(entry, (onProgress) =>
 			DocumentsService.importPackage(file, localOnly, onProgress)
 		);
+		// Imported chunks from another embedding model are re-embedded in the background.
+		void embeddingStore.trackReembed();
+		return result;
 	}
 
 	enqueueDocuments(group: string, titles: string[]): PendingDocument[] {

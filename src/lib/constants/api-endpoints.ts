@@ -114,6 +114,7 @@ export const API_DIAGNOSTICS = {
 export const API_EMBEDDING = {
 	BASE: '/embedding',
 	LOCAL_MODELS: '/embedding/local-models',
+	REEMBED: '/embedding/reembed',
 	localModel: (fileName: string) => `/embedding/local-models/${segment(fileName)}`
 };
 

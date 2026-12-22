@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { setImmediate as yieldEventLoop } from 'node:timers/promises';
-import { PDFParse, type TableArray } from 'pdf-parse';
+import type { PDFParse, TableArray } from 'pdf-parse';
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
 import { createLogger } from '#lib/server/logging';
 import { TimeoutError, withTimeout } from '#lib/server/utils/with-timeout';
@@ -46,6 +46,7 @@ function documentOf(parser: PDFParse): PdfDocument {
 
 async function replaceParser(session: PdfSession): Promise<void> {
 	const stalled = session.parser;
+	const { PDFParse } = await import('pdf-parse');
 	session.parser = new PDFParse({ data: session.data });
 	await withTimeout(
 		stalled.destroy(),
@@ -248,6 +249,9 @@ export async function extractText(
 	onPageProgress?: (current: number, total: number) => void
 ): Promise<ExtractionResult> {
 	const data = await readFile(file.path);
+	// pdf-parse loads a native canvas addon that crashes Node on Windows when a worker thread
+	// exits, and the SvelteKit build imports every route in a worker to analyse it
+	const { PDFParse } = await import('pdf-parse');
 	const pdf: PdfSession = { data, parser: new PDFParse({ data }) };
 
 	try {

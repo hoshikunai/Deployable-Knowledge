@@ -5,6 +5,7 @@
 	import { onMount } from 'svelte';
 	import { ActionIcon } from '#lib/components/app/actions';
 	import { DialogConfirmation } from '#lib/components/app/dialogs';
+	import { DocumentReembedStatus } from '#lib/components/app/documents';
 	import { Button } from '#lib/components/ui/button';
 	import * as ButtonGroup from '#lib/components/ui/button-group';
 	import { Label } from '#lib/components/ui/label';
@@ -70,7 +71,7 @@
 
 	function statusLine(current: ApiEmbeddingStatus): string {
 		if (!current.ready) return 'The model has not been downloaded yet.';
-		if (current.pendingChunks === 0) return runtimeLine(current);
+		if (current.pendingChunks === 0 || embeddingStore.reembedding) return runtimeLine(current);
 		return `${runtimeLine(current)} ${current.pendingChunks.toLocaleString()} chunks waiting to be re-embedded.`;
 	}
 
@@ -89,7 +90,10 @@
 		if (!isLocal) void embeddingStore.loadRemoteModels(providerId);
 	});
 
-	onMount(() => void embeddingStore.refresh());
+	onMount(() => {
+		void embeddingStore.refresh();
+		void embeddingStore.trackReembed();
+	});
 </script>
 
 {#if status}
@@ -169,6 +173,7 @@
 				</div>
 			{/if}
 
+			<DocumentReembedStatus />
 			<div class="flex flex-wrap items-center gap-2">
 				<p class="m-0 text-xs text-muted-foreground" aria-live="polite">{statusLine(status)}</p>
 				<ActionIcon

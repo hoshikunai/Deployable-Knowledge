@@ -1,12 +1,24 @@
 import 'dotenv/config';
-import { createClient } from '@libsql/client';
+import { building } from '$app/env';
+import { createClient, type Client } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql';
 import * as schema from './schema';
 
-export const databaseClient = createClient({
-	url: 'file:app.db',
-	authToken: process.env.DATABASE_AUTH_TOKEN
+// The SvelteKit build imports every route in a worker thread to analyse it, and a libsql
+// database opened in a worker crashes Node on Windows once that worker exits. Nothing queries
+// the database during analysis, so the build gets a client that refuses every use instead.
+const buildTimeClient = new Proxy({} as Client, {
+	get() {
+		throw new Error('The database is not available while the app is being built.');
+	}
 });
+
+export const databaseClient: Client = building
+	? buildTimeClient
+	: createClient({
+			url: 'file:app.db',
+			authToken: process.env.DATABASE_AUTH_TOKEN
+		});
 
 /**
  * Puts the database in WAL mode, which is recorded in the file itself and so

@@ -21,7 +21,7 @@
 	import * as DropdownMenu from '#lib/components/ui/dropdown-menu';
 	import * as Tooltip from '#lib/components/ui/tooltip';
 	import { INGESTABLE_FILE_ACCEPT, INGESTABLE_FILE_EXTENSIONS } from '#lib/constants';
-	import { documentsStore } from '#lib/stores';
+	import { documentsStore, embeddingStore } from '#lib/stores';
 	import type {
 		ApiDocumentImportResult,
 		ApiDocumentSyncResult,
@@ -39,6 +39,7 @@
 	import DocumentFilterBar from './DocumentFilterBar.svelte';
 	import DocumentList from './DocumentList.svelte';
 	import DocumentModeBar from './DocumentModeBar.svelte';
+	import DocumentReembedStatus from './DocumentReembedStatus.svelte';
 
 	interface Props {
 		collapsed?: boolean;
@@ -89,7 +90,10 @@
 	const selectedCount = $derived(documentsStore.selectedIds.size);
 	const folderSyncSupported = supportsFolderSync();
 
-	onMount(() => void reloadLibrary());
+	onMount(() => {
+		void reloadLibrary();
+		void embeddingStore.trackReembed();
+	});
 	onDestroy(() => folderSyncEngine.dispose());
 
 	async function reloadLibrary(): Promise<void> {
@@ -489,6 +493,7 @@
 		<div class="text-xs text-muted-foreground">
 			{selectedCount} selected. With none selected, chat searches all documents.
 		</div>
+		<DocumentReembedStatus />
 		<div class="grid min-h-0 flex-1 grid-rows-[auto_1fr] gap-2">
 			<DocumentBulkActionsBar
 				count={selectedCount}

@@ -397,6 +397,15 @@ export interface ApiLocalEmbeddingModelInfo {
 	downloaded: boolean;
 }
 
+export interface ApiReembedStatus {
+	running: boolean;
+	completed: number;
+	/** Stays 0 until the pass has counted its chunks, and when there is nothing to re-embed. */
+	total: number;
+	/** Why the last pass stopped early; null while running or after it finished. */
+	error: string | null;
+}
+
 export interface ApiEmbeddingStatus {
 	settings: EmbeddingSettings;
 	providers: ApiEmbeddingProviderOption[];

@@ -12,6 +12,7 @@ import type {
 	ModelDownloader
 } from 'node-llama-cpp';
 
+import { CONTEXT_WINDOW_TOKENS_MAX } from '#lib/constants/context-limits';
 import type { DownloadableModel, LocalModel } from '#lib/constants/local-models';
 import type { LlamaGpuMode } from '#lib/types';
 import { createLogger } from '#lib/server/logging';
@@ -211,7 +212,9 @@ async function getRuntime(
 
 	const llama = await getLlamaFor(gpu);
 	const model = await llama.loadModel({ modelPath });
-	const context = await model.createContext({ contextSize: 'auto' });
+	const context = await model.createContext({
+		contextSize: { max: CONTEXT_WINDOW_TOKENS_MAX }
+	});
 	log.info('Chat model loaded', {
 		backend: llama.gpu || 'cpu',
 		contextTokens: context.contextSize,
